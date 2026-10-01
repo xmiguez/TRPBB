@@ -35,7 +35,10 @@ type RouteMapProps = {
   onSelectLine?: (lineId: string, variantId: string) => void;
   pickTarget?: "origin" | "destination" | null;
   onPickPlace?: (place: TripPlace) => void;
+  onHoldPlace?: (place: TripPlace) => void;
+  holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
+  updatedAt?: string | null;
 };
 
 export function RouteMap(props: RouteMapProps) {

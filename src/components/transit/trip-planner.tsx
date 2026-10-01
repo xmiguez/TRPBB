@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, LocateFixed, MapPin, MousePointer2 } from "lucide-react";
+import { ArrowRight, LocateFixed, MapPin, MousePointer2, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
   metersUntilBoard,
@@ -96,11 +96,28 @@ export function TripPlanner({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b border-border/70 px-4 py-4">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">Planificar</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">
-            Elige desde dónde sales y hacia dónde vas.
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-lg font-semibold tracking-tight">Planificar</h1>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              Elige desde dónde sales y hacia dónde vas.
+            </p>
+          </div>
+          {(origin || destination) && (
+            <button
+              type="button"
+              onClick={() => {
+                onOrigin(null);
+                onDestination(null);
+                onPickTarget(null);
+                onSelect(null);
+              }}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border/80 px-2 text-xs font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground"
+            >
+              <X className="size-3.5" />
+              Limpiar
+            </button>
+          )}
         </div>
         <PlaceField
           label="Desde"
@@ -331,7 +348,8 @@ function PlaceField({
   const [addresses, setAddresses] = useState<TripPlace[]>([]);
 
   useEffect(() => {
-    if (selected) setQuery(selected.label);
+    setQuery(selected?.label ?? "");
+    if (!selected) setOpen(false);
   }, [selected]);
 
   useEffect(() => {

@@ -51,7 +51,10 @@ type RouteMapViewProps = {
   onSelectLine?: (lineId: string, variantId: string) => void;
   pickTarget?: "origin" | "destination" | null;
   onPickPlace?: (place: TripPlace) => void;
+  onHoldPlace?: (place: TripPlace) => void;
+  holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
+  updatedAt?: string | null;
 };
 
 export function RouteMapView({
@@ -64,9 +67,13 @@ export function RouteMapView({
   onSelectLine,
   pickTarget = null,
   onPickPlace,
+  onHoldPlace,
+  holdHint = null,
   cameraToken = "city",
+  updatedAt = null,
 }: RouteMapViewProps) {
-  const color = line?.color ?? "#1e293b";
+  const darkMap = useDarkMap();
+  const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -74,11 +81,16 @@ export function RouteMapView({
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
   const [zoom, setZoom] = useState(12);
   const skipMapClear = useRef(false);
+  const ignoreNextClick = useRef(false);
   const selectStop = (stop: MapStop) => {
     skipMapClear.current = true;
     setSelectedStop(stop);
   };
   const chooseStop = (stop: MapStop) => {
+    if (ignoreNextClick.current) {
+      ignoreNextClick.current = false;
+      return;
+    }
     if (pickTarget && onPickPlace) {
       onPickPlace({
         id: `stop:${stop.id}`,
@@ -92,6 +104,10 @@ export function RouteMapView({
   };
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
+      if (ignoreNextClick.current) {
+        ignoreNextClick.current = false;
+        return;
+      }
       if (pickTarget && onPickPlace) {
         const { lat, lng } = event.latlng;
         const stop = nearestStop(lat, lng, 80);
@@ -114,6 +130,24 @@ export function RouteMapView({
       setSelectedStop(null);
     },
     [onPickPlace, pickTarget]
+  );
+  const handleHold = useCallback(
+    (lat: number, lng: number) => {
+      if (!onHoldPlace) return;
+      ignoreNextClick.current = true;
+      const stop = nearestStop(lat, lng, 80);
+      onHoldPlace(
+        stop
+          ? { id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng }
+          : {
+              id: `point:${lat.toFixed(5)},${lng.toFixed(5)}`,
+              label: "Punto en el mapa",
+              lat,
+              lng,
+            }
+      );
+    },
+    [onHoldPlace]
   );
   const positions = useMemo(
     () => (variant?.path ?? []).map((point) => [point.lat, point.lng] as LatLngExpression),
@@ -179,6 +213,7 @@ export function RouteMapView({
         <MapCursor picking={Boolean(pickTarget)} />
         <MapZoom onZoom={setZoom} />
         <MapBackgroundClick onClick={handleMapClick} />
+        <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
         <FocusUser location={userLocation} token={focusToken} />
         {userLocation && (
           <>
@@ -209,16 +244,14 @@ export function RouteMapView({
           </>
         )}
         {tripPaths.length === 0 && positions.length > 1 && (
-          <Polyline
-            positions={positions}
-            pathOptions={{ color, weight: 5, opacity: 0.92 }}
-          />
+          <RouteLine positions={positions} color={color} dark={darkMap} />
         )}
         {tripPaths.map((path, index) => (
-          <Polyline
+          <RouteLine
             key={`${path.color}-${index}`}
             positions={path.points.map((point) => [point.lat, point.lng])}
-            pathOptions={{ color: path.color, weight: 5, opacity: 0.92 }}
+            color={path.color}
+            dark={darkMap}
           />
         ))}
         {tripPins.map((pin) => (
@@ -294,6 +327,20 @@ export function RouteMapView({
             Toca el mapa para marcar {pickTarget === "origin" ? "el origen" : "el destino"}
           </span>
         )}
+        {!pickTarget && holdHint && (
+          <span className="mt-1 block font-normal text-foreground">
+            Mantén pulsado el mapa para marcar {holdHint === "origin" ? "el origen" : "el destino"}
+          </span>
+        )}
+        {updatedAt && (
+          <span className="mt-1 block font-normal tabular-nums">
+            {new Date(updatedAt).toLocaleTimeString("es-CL", {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            })}
+          </span>
+        )}
       </div>
       {selectedStop && (
         <StopPanel
@@ -325,6 +372,66 @@ export function RouteMapView({
   );
 }
 
+function useDarkMap() {
+  const [dark, setDark] = useState(false);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const publish = () => setDark(root.classList.contains("dark"));
+    publish();
+    const observer = new MutationObserver(publish);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
+
+  return dark;
+}
+
+function readableRouteColor(color: string, dark: boolean) {
+  if (!dark) return color;
+  const match = /^#?([0-9a-f]{6})$/i.exec(color.trim());
+  if (!match) return color;
+  const value = Number.parseInt(match[1], 16);
+  const red = (value >> 16) & 255;
+  const green = (value >> 8) & 255;
+  const blue = value & 255;
+  const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255;
+  if (luminance >= 0.42) return color;
+  const mix = 0.62;
+  const channel = (part: number) => Math.round(part + (255 - part) * mix);
+  return `#${[channel(red), channel(green), channel(blue)]
+    .map((part) => part.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+function RouteLine({
+  positions,
+  color,
+  dark,
+}: {
+  positions: LatLngExpression[];
+  color: string;
+  dark: boolean;
+}) {
+  const stroke = readableRouteColor(color, dark);
+  return (
+    <>
+      <Polyline
+        positions={positions}
+        pathOptions={{
+          color: dark ? "#f8fafc" : "#ffffff",
+          weight: dark ? 9 : 8,
+          opacity: dark ? 0.92 : 0.8,
+        }}
+      />
+      <Polyline
+        positions={positions}
+        pathOptions={{ color: stroke, weight: 5, opacity: 1 }}
+      />
+    </>
+  );
+}
+
 function MapZoom({ onZoom }: { onZoom: (zoom: number) => void }) {
   const map = useMap();
 
@@ -336,6 +443,75 @@ function MapZoom({ onZoom }: { onZoom: (zoom: number) => void }) {
       map.off("zoomend", publish);
     };
   }, [map, onZoom]);
+
+  return null;
+}
+
+function MapHold({
+  enabled,
+  onHold,
+}: {
+  enabled: boolean;
+  onHold: (lat: number, lng: number) => void;
+}) {
+  const map = useMap();
+  const onHoldRef = useRef(onHold);
+  onHoldRef.current = onHold;
+
+  useEffect(() => {
+    if (!enabled) return;
+    const container = map.getContainer();
+    let timer = 0;
+    let start: { x: number; y: number; event: PointerEvent } | null = null;
+    let lastHold = 0;
+
+    const placeAt = (lat: number, lng: number) => {
+      const now = Date.now();
+      if (now - lastHold < 700) return;
+      lastHold = now;
+      onHoldRef.current(lat, lng);
+    };
+    const clear = () => {
+      window.clearTimeout(timer);
+      timer = 0;
+      start = null;
+    };
+    const down = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      start = { x: event.clientX, y: event.clientY, event };
+      timer = window.setTimeout(() => {
+        if (!start) return;
+        const point = map.mouseEventToLatLng(start.event);
+        placeAt(point.lat, point.lng);
+        clear();
+      }, 550);
+    };
+    const move = (event: PointerEvent) => {
+      if (!start) return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) clear();
+    };
+    const contextMenu = (event: LeafletMouseEvent) => {
+      event.originalEvent?.preventDefault();
+      placeAt(event.latlng.lat, event.latlng.lng);
+    };
+    const blockMenu = (event: Event) => event.preventDefault();
+
+    container.addEventListener("pointerdown", down);
+    container.addEventListener("pointermove", move);
+    container.addEventListener("pointerup", clear);
+    container.addEventListener("pointercancel", clear);
+    container.addEventListener("contextmenu", blockMenu);
+    map.on("contextmenu", contextMenu);
+    return () => {
+      clear();
+      container.removeEventListener("pointerdown", down);
+      container.removeEventListener("pointermove", move);
+      container.removeEventListener("pointerup", clear);
+      container.removeEventListener("pointercancel", clear);
+      container.removeEventListener("contextmenu", blockMenu);
+      map.off("contextmenu", contextMenu);
+    };
+  }, [enabled, map]);
 
   return null;
 }

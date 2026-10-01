@@ -27,7 +27,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
     >
       <body className="min-h-full bg-background font-sans text-foreground antialiased">
-        <ThemeProvider attribute="class" defaultTheme="system" forcedTheme="system" enableSystem disableTransitionOnChange>
+        <ThemeProvider
+          attribute="class"
+          defaultTheme="system"
+          enableSystem
+          disableTransitionOnChange
+          storageKey="trpbb-theme"
+        >
           {children}
         </ThemeProvider>
       </body>

@@ -300,6 +300,17 @@ export function TransitShell() {
               if (pickTarget === "destination") setDestination(place);
               setPickTarget(null);
             }}
+            onHoldPlace={
+              mode === "plan"
+                ? (place) => {
+                    if (!origin) setOrigin(place);
+                    else setDestination(place);
+                    setPickTarget(null);
+                  }
+                : undefined
+            }
+            holdHint={mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
+            updatedAt={live.updatedAt}
             cameraToken={`${mode}|${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${cameraNonce}`}
           />
 
