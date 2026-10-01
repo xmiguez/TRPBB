@@ -1,0 +1,95 @@
+import plannerIndex from "@/data/planner-index.json";
+
+type StopTuple = [string, string, number, number];
+
+type PlannerService = {
+  id: string;
+  code: string;
+  direction: "I" | "R";
+  headsign: string;
+  color: string;
+  stops: number[];
+};
+
+export type StopLine = {
+  serviceId: string;
+  code: string;
+  direction: "I" | "R";
+  headsign: string;
+  color: string;
+};
+
+export type MapStop = {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  lines: StopLine[];
+};
+
+const index = plannerIndex as {
+  stops: StopTuple[];
+  services: PlannerService[];
+};
+
+const linesByStop = new Map<number, StopLine[]>();
+
+for (const service of index.services) {
+  const seen = new Set<number>();
+  for (const stopIndex of service.stops) {
+    if (seen.has(stopIndex)) continue;
+    seen.add(stopIndex);
+    const lines = linesByStop.get(stopIndex) ?? [];
+    lines.push({
+      serviceId: service.id,
+      code: service.code,
+      direction: service.direction,
+      headsign: service.headsign,
+      color: service.color,
+    });
+    linesByStop.set(stopIndex, lines);
+  }
+}
+
+export const MAP_STOPS: MapStop[] = index.stops.map((stop, stopIndex) => ({
+  id: stop[0],
+  name: stop[1],
+  lat: stop[2],
+  lng: stop[3],
+  lines: (linesByStop.get(stopIndex) ?? []).sort((a, b) =>
+    a.code.localeCompare(b.code, "es", { numeric: true })
+  ),
+}));
+
+const byCoordinate = new Map(
+  MAP_STOPS.map((stop) => [`${stop.lat.toFixed(5)},${stop.lng.toFixed(5)}`, stop])
+);
+
+export function stopAt(lat: number, lng: number) {
+  return byCoordinate.get(`${lat.toFixed(5)},${lng.toFixed(5)}`);
+}
+
+function metersBetween(lat1: number, lng1: number, lat2: number, lng2: number) {
+  const earth = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return 2 * earth * Math.asin(Math.sqrt(h));
+}
+
+export function nearestStop(lat: number, lng: number, maxMeters = 80) {
+  let best: MapStop | undefined;
+  let bestDistance = maxMeters;
+  for (const stop of MAP_STOPS) {
+    const distance = metersBetween(lat, lng, stop.lat, stop.lng);
+    if (distance <= bestDistance) {
+      best = stop;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}

@@ -1,0 +1,4 @@
+service_id;monday;tuesday;wednesday;thursday;friday;saturday;sunday;start_date;end_date
+L;1;1;1;1;1;0;0;20260701;20270131
+S;0;0;0;0;0;1;0;20260701;20270131
+D;0;0;0;0;0;0;1;20260701;20270131
