@@ -8,7 +8,6 @@ import { RouteDetail } from "@/components/transit/route-detail";
 import { RouteList } from "@/components/transit/route-list";
 import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { TripPlanner } from "@/components/transit/trip-planner";
 import type { TripPlace, TripPlan } from "@/lib/plan-trip";
 import { BUS_LINES, searchLines } from "@/lib/routes";
@@ -143,7 +142,6 @@ export function TransitShell() {
         </div>
 
         <div className="flex items-center gap-2">
-          <ThemeToggle />
           <Button
             type="button"
             variant="outline"
