@@ -1,5 +1,7 @@
 import type { Coordinates } from "@/lib/types";
 import plannerIndex from "@/data/planner-index.json";
+import { BUS_LINES } from "@/lib/routes";
+import { buildPathIndex, slicePathBetween, type PathIndex } from "@/lib/predict-bus";
 
 type StopTuple = [string, string, number, number];
 
@@ -120,6 +122,19 @@ function nearby(service: PlannerService, place: TripPlace) {
   return exact.length > 0 ? exact : near;
 }
 
+const shapeIndexByService = new Map<string, PathIndex | null>();
+
+function shapeIndexFor(serviceId: string) {
+  if (shapeIndexByService.size === 0) {
+    for (const line of BUS_LINES) {
+      for (const variant of line.variants) {
+        shapeIndexByService.set(variant.id, buildPathIndex(variant.path));
+      }
+    }
+  }
+  return shapeIndexByService.get(serviceId) ?? null;
+}
+
 function buildLeg(
   service: PlannerService,
   boardSeq: number,
@@ -127,9 +142,13 @@ function buildLeg(
 ): TripLeg {
   const boardIndex = service.stops[boardSeq];
   const alightIndex = service.stops[alightSeq];
-  const path = service.stops
+  const board = stopCoords(boardIndex);
+  const alight = stopCoords(alightIndex);
+  const stopPath = service.stops
     .slice(boardSeq, alightSeq + 1)
     .map((stopIndex) => stopCoords(stopIndex));
+  const shape = shapeIndexFor(service.id);
+  const path = shape ? slicePathBetween(shape, board, alight) : stopPath;
 
   return {
     serviceId: service.id,
@@ -140,8 +159,8 @@ function buildLeg(
     color: service.color,
     boardName: index.stops[boardIndex][1],
     alightName: index.stops[alightIndex][1],
-    board: stopCoords(boardIndex),
-    alight: stopCoords(alightIndex),
+    board,
+    alight,
     path,
     stopCount: alightSeq - boardSeq,
     boardIndex: boardSeq,

@@ -221,6 +221,8 @@ export function RouteMapView({
         shiftKeyRotate
         rotateControl={false}
         compassBearing={false}
+        zoomAnimation={false}
+        markerZoomAnimation={false}
       >
         <ZoomControl position="bottomright" />
         <MapCompass host={compassHost} />
@@ -511,12 +513,20 @@ function RouteLine({
           color: dark ? "#f8fafc" : "#ffffff",
           weight: dark ? 9 : 8,
           opacity: dark ? 0.92 : 0.8,
+          lineJoin: "round",
+          lineCap: "round",
         }}
         eventHandlers={keepRoute}
       />
       <Polyline
         positions={positions}
-        pathOptions={{ color: stroke, weight: 5, opacity: 1 }}
+        pathOptions={{
+          color: stroke,
+          weight: 5,
+          opacity: 1,
+          lineJoin: "round",
+          lineCap: "round",
+        }}
         eventHandlers={keepRoute}
       />
     </>
@@ -731,17 +741,9 @@ function VisibleStops({
     publish();
     map.on("moveend", publish);
     map.on("zoomend", publish);
-    let rotateTimer = 0;
-    const onRotate = () => {
-      window.clearTimeout(rotateTimer);
-      rotateTimer = window.setTimeout(publish, 120);
-    };
-    map.on("rotate", onRotate);
     return () => {
-      window.clearTimeout(rotateTimer);
       map.off("moveend", publish);
       map.off("zoomend", publish);
-      map.off("rotate", onRotate);
     };
   }, [map]);
 

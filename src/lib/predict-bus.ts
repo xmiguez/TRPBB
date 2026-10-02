@@ -46,25 +46,60 @@ function heading(from: Coordinates, to: Coordinates) {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
-export function locateOnPath(path: PathIndex, point: Coordinates) {
+export function locateOnPath(path: PathIndex, point: Coordinates, minAlong = 0) {
   let bestDist = Infinity;
-  let bestAlong = 0;
+  let bestAlong = minAlong;
   let bestPoint = path.points[0];
   let bestHeading = 0;
 
   for (let i = 1; i < path.points.length; i += 1) {
     const a = path.points[i - 1];
     const b = path.points[i];
+    const span = path.cum[i] - path.cum[i - 1];
     const projected = projectOnSegment(point, a, b);
+    const along = path.cum[i - 1] + projected.t * span;
+    if (along < minAlong) continue;
     if (projected.dist < bestDist) {
       bestDist = projected.dist;
-      bestAlong = path.cum[i - 1] + projected.t * (path.cum[i] - path.cum[i - 1]);
+      bestAlong = along;
       bestPoint = projected.point;
       bestHeading = heading(a, b);
     }
   }
 
+  if (bestDist === Infinity) {
+    if (minAlong > 0) return locateOnPath(path, point);
+    return { along: 0, dist: Infinity, point: path.points[0], heading: 0 };
+  }
+
   return { along: bestAlong, dist: bestDist, point: bestPoint, heading: bestHeading };
+}
+
+export function slicePathBetween(
+  path: PathIndex | Coordinates[],
+  from: Coordinates,
+  to: Coordinates
+): Coordinates[] {
+  const index = Array.isArray(path) ? buildPathIndex(path) : path;
+  if (!index) return [from, to];
+  const start = locateOnPath(index, from);
+  const end = locateOnPath(index, to, start.along - 12);
+  const alongStart = Math.min(start.along, end.along);
+  const alongEnd = Math.max(start.along, end.along);
+  const first = alongStart === start.along ? start.point : end.point;
+  const last = alongEnd === end.along ? end.point : start.point;
+  const points: Coordinates[] = [first];
+  for (let i = 0; i < index.points.length; i += 1) {
+    const along = index.cum[i];
+    if (along <= alongStart || along >= alongEnd) continue;
+    const point = index.points[i];
+    const prev = points[points.length - 1];
+    if (prev.lat === point.lat && prev.lng === point.lng) continue;
+    points.push(point);
+  }
+  const tail = points[points.length - 1];
+  if (!tail || tail.lat !== last.lat || tail.lng !== last.lng) points.push(last);
+  return points.length >= 2 ? points : [from, to];
 }
 
 export function pointAlongPath(path: PathIndex, along: number) {
