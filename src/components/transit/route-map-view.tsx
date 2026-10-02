@@ -1,7 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DomEvent, type LatLngBoundsExpression, type LatLngExpression, type LeafletMouseEvent } from "leaflet";
+import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
+import {
+  circleMarker,
+  CircleMarker as LeafletCircleMarker,
+  DomEvent,
+  layerGroup,
+  type LatLngBoundsExpression,
+  type LatLngExpression,
+  type LeafletMouseEvent,
+} from "leaflet";
 import { divIcon } from "leaflet";
 import { Bus, Compass, LocateFixed } from "lucide-react";
 import {
@@ -26,7 +34,6 @@ import { useAllLiveBuses } from "@/lib/use-live-buses";
 import { usePredictedBuses } from "@/lib/use-predicted-buses";
 import type {
   BusLine,
-  Coordinates,
   LiveBus,
   RouteVariant,
   TripMapPath,
@@ -90,15 +97,11 @@ export function RouteMapView({
   const [locationError, setLocationError] = useState<string | null>(null);
   const [focusToken, setFocusToken] = useState(0);
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
-  const [zoom, setZoom] = useState(12);
+  const [showStops, setShowStops] = useState(false);
   const [compassHost, setCompassHost] = useState<HTMLDivElement | null>(null);
   const skipMapClear = useRef(false);
   const ignoreNextClick = useRef(false);
-  const selectStop = (stop: MapStop) => {
-    skipMapClear.current = true;
-    setSelectedStop(stop);
-  };
-  const chooseStop = (stop: MapStop) => {
+  const chooseStop = useCallback((stop: MapStop) => {
     if (ignoreNextClick.current) {
       ignoreNextClick.current = false;
       return;
@@ -112,8 +115,9 @@ export function RouteMapView({
       });
       return;
     }
-    selectStop(stop);
-  };
+    skipMapClear.current = true;
+    setSelectedStop(stop);
+  }, [onPickPlace, pickTarget]);
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
       if (ignoreNextClick.current) {
@@ -175,6 +179,14 @@ export function RouteMapView({
     );
     return [...pathPoints, ...pinPoints];
   }, [tripPaths, tripPins]);
+  const tripLines = useMemo(
+    () =>
+      tripPaths.map((path) => ({
+        color: path.color,
+        positions: path.points.map((point) => [point.lat, point.lng] as LatLngExpression),
+      })),
+    [tripPaths]
+  );
 
   const showMyLocation = () => {
     if (!navigator.geolocation) {
@@ -205,7 +217,7 @@ export function RouteMapView({
   return (
     <div
       className={cn(
-        "relative h-full w-full overflow-hidden bg-[#e8e9eb] transition-opacity duration-200 dark:bg-[#0b0d10]",
+        "relative h-full w-full overflow-hidden bg-[#e8e9eb] dark:bg-[#0b0d10]",
         isTransitioning && "opacity-70"
       )}
     >
@@ -221,18 +233,20 @@ export function RouteMapView({
         shiftKeyRotate
         rotateControl={false}
         compassBearing={false}
-        zoomAnimation={false}
-        markerZoomAnimation={false}
+        fadeAnimation={false}
+        preferCanvas
       >
         <ZoomControl position="bottomright" />
         <MapCompass host={compassHost} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          updateWhenZooming={false}
+          keepBuffer={6}
         />
         <MapFrame positions={tripFit.length ? tripFit : positions} cameraToken={cameraToken} />
         <MapCursor picking={Boolean(pickTarget)} />
-        <MapZoom onZoom={setZoom} />
+        <MapZoom onStopsVisible={setShowStops} />
         <MapBackgroundClick onClick={handleMapClick} />
         <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
         <FocusUser location={userLocation} token={focusToken} />
@@ -264,13 +278,13 @@ export function RouteMapView({
             </CircleMarker>
           </>
         )}
-        {tripPaths.length === 0 && positions.length > 1 && (
-          <RouteLine positions={positions} color={color} dark={darkMap} />
+        {tripLines.length === 0 && positions.length > 1 && (
+          <MemoRouteLine positions={positions} color={color} dark={darkMap} />
         )}
-        {tripPaths.map((path, index) => (
-          <RouteLine
+        {tripLines.map((path, index) => (
+          <MemoRouteLine
             key={`${path.color}-${index}`}
-            positions={path.points.map((point) => [point.lat, point.lng])}
+            positions={path.positions}
             color={path.color}
             dark={darkMap}
           />
@@ -283,27 +297,14 @@ export function RouteMapView({
             zIndexOffset={800}
           />
         ))}
-        {zoom < STOP_ZOOM &&
-          variant?.landmarks.map((stop, index) => (
-            <StopMarker
-              key={stop.id}
-              name={stop.name}
-              coordinates={stop.coordinates}
-              color={color}
-              endpoint={index === 0 || index === variant.landmarks.length - 1}
-              onSelect={() => {
-                const match = stopAt(stop.coordinates.lat, stop.coordinates.lng);
-                if (match) chooseStop(match);
-              }}
-            />
-          ))}
-        {zoom >= STOP_ZOOM && (
-          <VisibleStops
-            selectedCode={line?.code ?? null}
-            selectedStopId={selectedStop?.id ?? null}
-            onSelect={chooseStop}
-          />
-        )}
+        <StopLayer
+          variant={variant}
+          color={color}
+          selectedCode={line?.code ?? null}
+          selectedStopId={selectedStop?.id ?? null}
+          showAll={showStops}
+          onSelect={chooseStop}
+        />
         {predictedBuses.map((bus) => (
           <Marker
             key={bus.plate}
@@ -500,38 +501,43 @@ function RouteLine({
   dark: boolean;
 }) {
   const stroke = readableRouteColor(color, dark);
-  const keepRoute = {
-    click: (event: LeafletMouseEvent) => {
-      DomEvent.stopPropagation(event);
-    },
-  };
+  const keepRoute = useMemo(
+    () => ({
+      click: (event: LeafletMouseEvent) => {
+        DomEvent.stopPropagation(event);
+      },
+    }),
+    []
+  );
+  const halo = useMemo(
+    () => ({
+      color: dark ? "#f8fafc" : "#ffffff",
+      weight: dark ? 9 : 8,
+      opacity: dark ? 0.92 : 0.8,
+      lineJoin: "round" as const,
+      lineCap: "round" as const,
+    }),
+    [dark]
+  );
+  const line = useMemo(
+    () => ({
+      color: stroke,
+      weight: 5,
+      opacity: 1,
+      lineJoin: "round" as const,
+      lineCap: "round" as const,
+    }),
+    [stroke]
+  );
   return (
     <>
-      <Polyline
-        positions={positions}
-        pathOptions={{
-          color: dark ? "#f8fafc" : "#ffffff",
-          weight: dark ? 9 : 8,
-          opacity: dark ? 0.92 : 0.8,
-          lineJoin: "round",
-          lineCap: "round",
-        }}
-        eventHandlers={keepRoute}
-      />
-      <Polyline
-        positions={positions}
-        pathOptions={{
-          color: stroke,
-          weight: 5,
-          opacity: 1,
-          lineJoin: "round",
-          lineCap: "round",
-        }}
-        eventHandlers={keepRoute}
-      />
+      <Polyline positions={positions} pathOptions={halo} eventHandlers={keepRoute} />
+      <Polyline positions={positions} pathOptions={line} eventHandlers={keepRoute} />
     </>
   );
 }
+
+const MemoRouteLine = memo(RouteLine);
 
 function MapCompass({ host }: { host: HTMLDivElement | null }) {
   const map = useMap();
@@ -595,17 +601,24 @@ function MapCompass({ host }: { host: HTMLDivElement | null }) {
   );
 }
 
-function MapZoom({ onZoom }: { onZoom: (zoom: number) => void }) {
+function MapZoom({ onStopsVisible }: { onStopsVisible: (visible: boolean) => void }) {
   const map = useMap();
+  const visible = useRef(false);
 
   useEffect(() => {
-    const publish = () => onZoom(map.getZoom());
+    const publish = () => {
+      const zoom = map.getZoom();
+      const next = visible.current ? zoom >= STOP_ZOOM - 0.4 : zoom >= STOP_ZOOM;
+      if (next === visible.current) return;
+      visible.current = next;
+      onStopsVisible(next);
+    };
     publish();
     map.on("zoomend", publish);
     return () => {
       map.off("zoomend", publish);
     };
-  }, [map, onZoom]);
+  }, [map, onStopsVisible]);
 
   return null;
 }
@@ -719,65 +732,122 @@ function MapCursor({ picking }: { picking: boolean }) {
   return null;
 }
 
-function VisibleStops({
+function StopLayer({
+  variant,
+  color,
   selectedCode,
   selectedStopId,
+  showAll,
   onSelect,
 }: {
+  variant: RouteVariant | null;
+  color: string;
   selectedCode: string | null;
   selectedStopId: string | null;
+  showAll: boolean;
   onSelect: (stop: MapStop) => void;
 }) {
   const map = useMap();
-  const [visible, setVisible] = useState<MapStop[]>([]);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const selectedCodeRef = useRef(selectedCode);
+  selectedCodeRef.current = selectedCode;
+  const selectedStopIdRef = useRef(selectedStopId);
+  selectedStopIdRef.current = selectedStopId;
+  const colorRef = useRef(color);
+  colorRef.current = color;
+  const variantRef = useRef(variant);
+  variantRef.current = variant;
+  const showAllRef = useRef(showAll);
+  showAllRef.current = showAll;
+  const syncRef = useRef(() => {});
 
   useEffect(() => {
-    const publish = () => {
-      const bounds = map.getBounds().pad(0.2);
-      setVisible(
-        MAP_STOPS.filter((stop) => bounds.contains([stop.lat, stop.lng]))
-      );
+    const group = layerGroup().addTo(map);
+    const markers = new Map<string, { stop: MapStop; marker: LeafletCircleMarker }>();
+
+    const styleFor = (stop: MapStop, endpoint: boolean) => {
+      const active = stop.lines.find((item) => item.code === selectedCodeRef.current);
+      const chosen = stop.id === selectedStopIdRef.current;
+      const tint = active?.color ?? (showAllRef.current ? "#334155" : colorRef.current);
+      return {
+        radius: chosen || endpoint ? 8 : 5,
+        color: tint,
+        weight: chosen ? 3 : 2,
+        fillColor: chosen || endpoint || active ? tint : "#ffffff",
+        fillOpacity: 1,
+        bubblingMouseEvents: false as const,
+      };
     };
-    publish();
-    map.on("moveend", publish);
-    map.on("zoomend", publish);
+
+    const sync = () => {
+      const wanted = new Map<string, { stop: MapStop; endpoint: boolean }>();
+      if (showAllRef.current) {
+        const bounds = map.getBounds().pad(0.5);
+        for (const stop of MAP_STOPS) {
+          if (!bounds.contains([stop.lat, stop.lng])) continue;
+          wanted.set(stop.id, { stop, endpoint: false });
+        }
+      } else {
+        const landmarks = variantRef.current?.landmarks ?? [];
+        landmarks.forEach((landmark, index) => {
+          const match = stopAt(landmark.coordinates.lat, landmark.coordinates.lng);
+          const stop =
+            match ??
+            ({
+              id: landmark.id,
+              name: landmark.name,
+              lat: landmark.coordinates.lat,
+              lng: landmark.coordinates.lng,
+              lines: [],
+            } satisfies MapStop);
+          wanted.set(stop.id, {
+            stop,
+            endpoint: index === 0 || index === landmarks.length - 1,
+          });
+        });
+      }
+
+      for (const [id, entry] of markers) {
+        if (wanted.has(id)) continue;
+        group.removeLayer(entry.marker);
+        markers.delete(id);
+      }
+
+      for (const [id, item] of wanted) {
+        const existing = markers.get(id);
+        if (existing) {
+          existing.marker.setStyle(styleFor(item.stop, item.endpoint));
+          continue;
+        }
+        const marker = circleMarker([item.stop.lat, item.stop.lng], styleFor(item.stop, item.endpoint));
+        marker.bindTooltip(item.stop.name, { direction: "top", offset: [0, -6] });
+        marker.on("click", (event: LeafletMouseEvent) => {
+          DomEvent.stopPropagation(event);
+          onSelectRef.current(item.stop);
+        });
+        group.addLayer(marker);
+        markers.set(id, { stop: item.stop, marker });
+      }
+    };
+
+    syncRef.current = sync;
+    sync();
+    const onViewIdle = () => syncRef.current();
+    map.on("moveend", onViewIdle);
+    map.on("zoomend", onViewIdle);
     return () => {
-      map.off("moveend", publish);
-      map.off("zoomend", publish);
+      map.off("moveend", onViewIdle);
+      map.off("zoomend", onViewIdle);
+      group.remove();
     };
   }, [map]);
 
-  return (
-    <>
-      {visible.map((stop) => {
-        const active = stop.lines.find((item) => item.code === selectedCode);
-        const chosen = stop.id === selectedStopId;
-        return (
-          <CircleMarker
-            key={stop.id}
-            center={[stop.lat, stop.lng]}
-            radius={chosen ? 8 : 5}
-            pathOptions={{
-              color: active?.color ?? "#334155",
-              weight: chosen ? 3 : 2,
-              fillColor: active ? active.color : "#ffffff",
-              fillOpacity: 1,
-            }}
-            eventHandlers={{
-              click: (event: LeafletMouseEvent) => {
-                DomEvent.stopPropagation(event);
-                onSelect(stop);
-              },
-            }}
-          >
-            <Tooltip direction="top" offset={[0, -6]}>
-              {stop.name}
-            </Tooltip>
-          </CircleMarker>
-        );
-      })}
-    </>
-  );
+  useEffect(() => {
+    syncRef.current();
+  }, [variant, color, selectedCode, selectedStopId, showAll]);
+
+  return null;
 }
 
 function frameSignature(positions: LatLngExpression[]) {
@@ -917,41 +987,4 @@ function busMarkerIcon(bus: LiveBus, color: string) {
       <span style="max-width:72px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 6px;color:#f8fafc;font:600 10px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${bus.plate}</span>
     </div>`,
   });
-}
-
-function StopMarker({
-  name,
-  coordinates,
-  color,
-  endpoint,
-  onSelect,
-}: {
-  name: string;
-  coordinates: Coordinates;
-  color: string;
-  endpoint: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <CircleMarker
-      center={[coordinates.lat, coordinates.lng]}
-      radius={endpoint ? 8 : 5}
-      pathOptions={{
-        color,
-        weight: 2,
-        fillColor: endpoint ? color : "#ffffff",
-        fillOpacity: 1,
-      }}
-      eventHandlers={{
-        click: (event: LeafletMouseEvent) => {
-          DomEvent.stopPropagation(event);
-          onSelect();
-        },
-      }}
-    >
-      <Tooltip direction="top" offset={[0, -6]}>
-        {name}
-      </Tooltip>
-    </CircleMarker>
-  );
 }

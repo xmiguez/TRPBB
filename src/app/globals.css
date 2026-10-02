@@ -142,8 +142,20 @@
   background: #0b0d10;
 }
 
+.leaflet-tile {
+  background: transparent !important;
+}
+
 .dark .leaflet-tile-pane {
+  background: #0b0d10;
+}
+
+.dark .leaflet-tile {
   filter: invert(100%) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+}
+
+.dark .leaflet-tile:not(.leaflet-tile-loaded) {
+  opacity: 0;
 }
 
 .dark .leaflet-popup-content-wrapper,
