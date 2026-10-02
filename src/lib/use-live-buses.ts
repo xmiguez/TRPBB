@@ -3,7 +3,48 @@
 import { useEffect, useState } from "react";
 import type { LiveBus, LiveBusStatus } from "@/lib/types";
 
-const REFRESH_MS = 15_000;
+const REFRESH_MS = 3_000;
+const FLEET_REFRESH_MS = 15_000;
+const HOLD_MS = 75_000;
+
+type HeldBus = {
+  bus: LiveBus;
+  lastSeen: number;
+};
+
+function uniqueBuses(incoming: LiveBus[]) {
+  const seen = new Set<string>();
+  return incoming.filter((bus) => {
+    if (seen.has(bus.plate)) return false;
+    seen.add(bus.plate);
+    return true;
+  });
+}
+
+function mergeHeld(hold: Map<string, HeldBus>, incoming: LiveBus[]) {
+  const now = Date.now();
+  for (const bus of incoming) {
+    hold.set(bus.plate, { bus, lastSeen: now });
+  }
+  for (const [plate, item] of hold) {
+    if (now - item.lastSeen > HOLD_MS) hold.delete(plate);
+  }
+  return [...hold.values()].map((item) => item.bus);
+}
+
+async function fetchDirection(route: string, direction: "I" | "R") {
+  try {
+    const response = await fetch(
+      `/api/live?route=${encodeURIComponent(route)}&direction=${direction}`,
+      { cache: "no-store" }
+    );
+    if (!response.ok) return [] as LiveBus[];
+    const payload = (await response.json()) as { buses?: LiveBus[]; updatedAt?: string };
+    return payload.buses ?? [];
+  } catch {
+    return [] as LiveBus[];
+  }
+}
 
 export function useLiveBuses(
   route: string | null,
@@ -21,37 +62,27 @@ export function useLiveBuses(
       return;
     }
 
+    const hold = new Map<string, HeldBus>();
     let cancelled = false;
+    let seq = 0;
 
     const load = async (initial: boolean) => {
+      const mine = ++seq;
       if (initial) setStatus("loading");
-      try {
-        const directions = direction === "both" ? (["I", "R"] as const) : [direction];
-        const responses = await Promise.all(
-          directions.map((item) =>
-            fetch(`/api/live?route=${encodeURIComponent(route)}&direction=${item}`)
-          )
-        );
-        if (responses.some((response) => !response.ok)) throw new Error("live");
-        const payloads = (await Promise.all(
-          responses.map((response) => response.json())
-        )) as Array<{ buses: LiveBus[]; updatedAt: string }>;
-        if (cancelled) return;
-        const seen = new Set<string>();
-        setBuses(
-          payloads.flatMap((payload) =>
-            payload.buses.filter((bus) => {
-              if (seen.has(bus.plate)) return false;
-              seen.add(bus.plate);
-              return true;
-            })
-          )
-        );
-        setUpdatedAt(payloads[0]?.updatedAt ?? new Date().toISOString());
-        setStatus("live");
-      } catch {
-        if (!cancelled) setStatus("error");
+      const directions = direction === "both" ? (["I", "R"] as const) : [direction];
+      const groups = await Promise.all(directions.map((item) => fetchDirection(route, item)));
+      if (cancelled || mine !== seq) return;
+
+      const incoming = uniqueBuses(groups.flat());
+      const next = mergeHeld(hold, incoming);
+      if (incoming.length === 0 && next.length === 0) {
+        setStatus(initial ? "error" : "live");
+        return;
       }
+
+      setBuses(next);
+      setUpdatedAt(new Date().toISOString());
+      setStatus("live");
     };
 
     void load(true);
@@ -64,6 +95,54 @@ export function useLiveBuses(
       window.clearInterval(timer);
     };
   }, [route, direction]);
+
+  return { buses, status, updatedAt };
+}
+
+export function useAllLiveBuses(enabled: boolean) {
+  const [buses, setBuses] = useState<LiveBus[]>([]);
+  const [status, setStatus] = useState<LiveBusStatus>("idle");
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!enabled) {
+      setStatus("idle");
+      return;
+    }
+
+    const hold = new Map<string, HeldBus>();
+    let cancelled = false;
+    let seq = 0;
+
+    const load = async (initial: boolean) => {
+      const mine = ++seq;
+      if (initial) setStatus("loading");
+      try {
+        const response = await fetch("/api/live/all", { cache: "no-store" });
+        if (!response.ok) throw new Error("live");
+        const payload = (await response.json()) as {
+          buses?: LiveBus[];
+          updatedAt?: string;
+        };
+        if (cancelled || mine !== seq) return;
+        setBuses(mergeHeld(hold, uniqueBuses(payload.buses ?? [])));
+        setUpdatedAt(payload.updatedAt ?? new Date().toISOString());
+        setStatus("live");
+      } catch {
+        if (!cancelled && mine === seq) setStatus("error");
+      }
+    };
+
+    void load(true);
+    const timer = window.setInterval(() => {
+      void load(false);
+    }, FLEET_REFRESH_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [enabled]);
 
   return { buses, status, updatedAt };
 }

@@ -178,6 +178,13 @@
   max-height: none;
 }
 
+.leaflet-rotate-pane,
+.leaflet-norotate-pane {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
 .live-bus-icon {
   background: transparent;
   border: none;

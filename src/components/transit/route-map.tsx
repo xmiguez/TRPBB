@@ -11,10 +11,12 @@ import type {
 } from "@/lib/types";
 
 const RouteMapView = dynamic(
-  () =>
-    import("@/components/transit/route-map-view").then(
-      (module) => module.RouteMapView
-    ),
+  async () => {
+    const { loadLeafletRotate } = await import("@/lib/leaflet-rotate");
+    await loadLeafletRotate();
+    const { RouteMapView } = await import("@/components/transit/route-map-view");
+    return RouteMapView;
+  },
   {
     ssr: false,
     loading: () => (
@@ -33,6 +35,7 @@ type RouteMapProps = {
   tripPins?: TripMapPin[];
   isTransitioning?: boolean;
   onSelectLine?: (lineId: string, variantId: string) => void;
+  onClearLine?: () => void;
   pickTarget?: "origin" | "destination" | null;
   onPickPlace?: (place: TripPlace) => void;
   onHoldPlace?: (place: TripPlace) => void;

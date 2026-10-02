@@ -1,6 +1,6 @@
 "use client";
 
-import { Bus, Clock3, MapPinned, Route } from "lucide-react";
+import { Bus, MapPinned, Route } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import type { BusLine, LiveBus, LiveBusStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -27,8 +27,6 @@ export function RouteDetail({
     line.variants[0];
 
   if (!variant) return null;
-
-  const scheduleParts = variant.schedule.split(" · ").filter(Boolean);
 
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border/70 bg-background">
@@ -85,14 +83,11 @@ export function RouteDetail({
               {variant.destination}
             </span>
           </p>
-          <div className="flex items-start gap-2 text-muted-foreground">
-            <Clock3 className="mt-0.5 size-3.5 shrink-0" />
-            <ul>
-              {scheduleParts.map((part) => (
-                <li key={part}>{part}</li>
-              ))}
-            </ul>
-          </div>
+          {variant.schedule && (
+            <p className="text-[11px] leading-snug text-muted-foreground/70">
+              {variant.schedule}
+            </p>
+          )}
         </div>
         <LiveBuses status={liveStatus} buses={buses} updatedAt={liveUpdatedAt} />
       </div>

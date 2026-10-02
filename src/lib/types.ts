@@ -36,6 +36,10 @@ export type LiveBus = {
   bearing: number;
   seenAt: string;
   direction: "I" | "R";
+  code?: string;
+  color?: string;
+  lineId?: string;
+  operator?: string;
 };
 
 export type LiveBusStatus = "idle" | "loading" | "live" | "error";
