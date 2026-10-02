@@ -6,9 +6,12 @@ import {
   CircleMarker as LeafletCircleMarker,
   DomEvent,
   layerGroup,
+  svg,
+  type LatLng,
   type LatLngBoundsExpression,
   type LatLngExpression,
   type LeafletMouseEvent,
+  type Map as LeafletMap,
 } from "leaflet";
 import { divIcon } from "leaflet";
 import { Bus, Compass, LocateFixed } from "lucide-react";
@@ -42,6 +45,7 @@ import type {
 import { cn } from "@/lib/utils";
 
 const CITY_CENTER: LatLngExpression = [-36.827, -73.05];
+const overlayRenderer = svg({ padding: 1 });
 
 type UserLocation = {
   lat: number;
@@ -228,15 +232,18 @@ export function RouteMapView({
         style={{ height: "100%", width: "100%" }}
         zoomControl={false}
         scrollWheelZoom
+        zoomSnap={0}
+        zoomDelta={0.5}
         rotate
         touchRotate
         shiftKeyRotate
         rotateControl={false}
         compassBearing={false}
         fadeAnimation={false}
-        preferCanvas
+        renderer={overlayRenderer}
       >
         <ZoomControl position="bottomright" />
+        <SmoothDesktopZoom />
         <MapCompass host={compassHost} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -599,6 +606,115 @@ function MapCompass({ host }: { host: HTMLDivElement | null }) {
     </Button>,
     host
   );
+}
+
+type WheelZoomMap = LeafletMap & {
+  _zooming?: boolean;
+  _stop: () => void;
+  _move: (
+    center: LatLng,
+    zoom: number,
+    data?: { pinch?: boolean; round?: boolean }
+  ) => WheelZoomMap;
+  _moveStart: (zoomChanged: boolean, noMoveStart?: boolean) => WheelZoomMap;
+  _moveEnd: (zoomChanged: boolean) => WheelZoomMap;
+  _limitZoom: (zoom: number) => number;
+};
+
+const WHEEL_PX_PER_LEVEL = 70;
+const WHEEL_LERP = 0.38;
+const WHEEL_IDLE_MS = 80;
+
+function SmoothDesktopZoom() {
+  const map = useMap() as WheelZoomMap;
+
+  useEffect(() => {
+    const container = map.getContainer();
+    let targetZoom = map.getZoom();
+    let anchor: LatLng | null = null;
+    let raf = 0;
+    let idle = 0;
+    let active = false;
+
+    const around = (zoom: number) => {
+      const currentZoom = map.getZoom();
+      const currentCenter = map.getCenter();
+      if (!anchor) return currentCenter;
+      return map.unproject(
+        map
+          .project(anchor, zoom)
+          .subtract(map.project(anchor, currentZoom))
+          .add(map.project(currentCenter, currentZoom)),
+        zoom
+      );
+    };
+
+    const apply = (zoom: number, pinch: boolean) => {
+      const nextZoom = map._limitZoom(zoom);
+      const center = around(nextZoom);
+      map._move(center, nextZoom, pinch ? { pinch: true, round: false } : undefined);
+    };
+
+    const tick = () => {
+      raf = 0;
+      const current = map.getZoom();
+      const gap = targetZoom - current;
+      if (Math.abs(gap) < 0.004) {
+        apply(targetZoom, true);
+        return;
+      }
+      apply(current + gap * WHEEL_LERP, true);
+      raf = window.requestAnimationFrame(tick);
+    };
+
+    const finish = () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      raf = 0;
+      if (!active) return;
+      apply(targetZoom, true);
+      map._zooming = false;
+      map.fire("zoom");
+      map._moveEnd(true);
+      active = false;
+      anchor = null;
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.shiftKey) return;
+      DomEvent.stop(event);
+
+      const delta = DomEvent.getWheelDelta(event);
+      if (!delta) return;
+
+      anchor = map.mouseEventToLatLng(event);
+      if (!active) {
+        active = true;
+        map._stop();
+        map._zooming = true;
+        targetZoom = map.getZoom();
+        map._moveStart(true, false);
+      }
+
+      targetZoom = map._limitZoom(targetZoom + delta / WHEEL_PX_PER_LEVEL);
+
+      if (!raf) raf = window.requestAnimationFrame(tick);
+      window.clearTimeout(idle);
+      idle = window.setTimeout(finish, WHEEL_IDLE_MS);
+    };
+
+    container.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => {
+      container.removeEventListener("wheel", onWheel, { capture: true });
+      window.clearTimeout(idle);
+      if (raf) window.cancelAnimationFrame(raf);
+      if (active) {
+        map._zooming = false;
+        active = false;
+      }
+    };
+  }, [map]);
+
+  return null;
 }
 
 function MapZoom({ onStopsVisible }: { onStopsVisible: (visible: boolean) => void }) {
