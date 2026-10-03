@@ -35,6 +35,7 @@ type RouteMapProps = {
   onClearLine?: () => void;
   pickTarget?: "origin" | "destination" | null;
   onPickPlace?: (place: TripPlace) => void;
+  onCancelPick?: () => void;
   onHoldPlace?: (place: TripPlace) => void;
   holdHint?: "origin" | "destination" | null;
   cameraToken?: string;

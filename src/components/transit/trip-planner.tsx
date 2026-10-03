@@ -146,7 +146,8 @@ export function TripPlanner({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {!origin || !destination ? (
           <p className="px-2 py-8 text-center text-[13px] text-muted-foreground">
-            Origen y destino para ver cómo llegar.
+            Origen y destino para ver cómo llegar. En el celular, pulsa Mapa y
+            mueve el pin, o mantén pulsado el mapa.
           </p>
         ) : plans.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">
@@ -383,7 +384,7 @@ function PlaceField({
             value={query}
             placeholder={placeholder}
             aria-label={label}
-            className="h-8 border-border/50 bg-muted/40 pl-7 text-sm shadow-none"
+            className="h-10 border-border/50 bg-muted/40 pl-7 text-sm shadow-none"
             onChange={(event) => {
               setQuery(event.target.value);
               setOpen(true);
@@ -399,13 +400,14 @@ function PlaceField({
           aria-label={`Marcar ${label.toLowerCase()} en el mapa`}
           title="En el mapa"
           className={cn(
-            "inline-flex size-8 shrink-0 items-center justify-center rounded-md border transition-colors",
+            "inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
             picking
               ? "border-foreground bg-foreground text-background"
               : "border-border/50 text-muted-foreground hover:text-foreground"
           )}
         >
           <MousePointer2 className="size-3.5" />
+          Mapa
         </button>
       </div>
       {open && query.trim().length >= 2 && (

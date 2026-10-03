@@ -170,16 +170,41 @@ export function TransitShell() {
           }
           pickTarget={mode === "plan" ? pickTarget : null}
           onPickPlace={(place) => {
-            if (pickTarget === "origin") setOrigin(place);
-            if (pickTarget === "destination") setDestination(place);
+            if (pickTarget === "origin") {
+              setOrigin(place);
+              if (!destination) {
+                setPickTarget("destination");
+                return;
+              }
+            } else if (pickTarget === "destination") {
+              setDestination(place);
+              if (!origin) {
+                setPickTarget("origin");
+                return;
+              }
+            }
             setPickTarget(null);
+            setPanelOpen(true);
+          }}
+          onCancelPick={() => {
+            setPickTarget(null);
+            setPanelOpen(true);
           }}
           onHoldPlace={
             mode === "plan"
               ? (place) => {
-                  if (!origin) setOrigin(place);
-                  else setDestination(place);
+                  if (!origin) {
+                    setOrigin(place);
+                    if (!destination) {
+                      setPickTarget("destination");
+                      setPanelOpen(false);
+                      return;
+                    }
+                  } else {
+                    setDestination(place);
+                  }
                   setPickTarget(null);
+                  setPanelOpen(true);
                 }
               : undefined
           }
@@ -262,7 +287,10 @@ export function TransitShell() {
                 setDestination(place);
                 if (place) setPickTarget(null);
               }}
-              onPickTarget={setPickTarget}
+              onPickTarget={(target) => {
+                setPickTarget(target);
+                if (target) setPanelOpen(false);
+              }}
               onSelect={handleTripSelect}
             />
           </div>

@@ -14,7 +14,7 @@ import {
   type Map as LeafletMap,
 } from "leaflet";
 import { divIcon } from "leaflet";
-import { Bus, LocateFixed } from "lucide-react";
+import { Bus, LocateFixed, MapPin } from "lucide-react";
 import {
   MapContainer,
   Marker,
@@ -60,6 +60,7 @@ type RouteMapViewProps = {
   onClearLine?: () => void;
   pickTarget?: "origin" | "destination" | null;
   onPickPlace?: (place: TripPlace) => void;
+  onCancelPick?: () => void;
   onHoldPlace?: (place: TripPlace) => void;
   holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
@@ -77,6 +78,7 @@ export function RouteMapView({
   onClearLine,
   pickTarget = null,
   onPickPlace,
+  onCancelPick,
   onHoldPlace,
   holdHint = null,
   cameraToken = "city",
@@ -108,6 +110,9 @@ export function RouteMapView({
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
   const skipMapClear = useRef(false);
   const ignoreNextClick = useRef(false);
+  const mapRef = useRef<LeafletMap | null>(null);
+  const coarsePointer = useCoarsePointer();
+  const pickSnap = coarsePointer ? 150 : 80;
 
   useEffect(() => {
     if (focusPlate) setShowAllBuses(false);
@@ -131,17 +136,12 @@ export function RouteMapView({
       return;
     }
     if (pickTarget && onPickPlace) {
-      onPickPlace({
-        id: `stop:${stop.id}`,
-        label: stop.name,
-        lat: stop.lat,
-        lng: stop.lng,
-      });
+      onPickPlace(placeFromLatLng(stop.lat, stop.lng, pickSnap, stop));
       return;
     }
     skipMapClear.current = true;
     setSelectedStop(stop);
-  }, [onPickPlace, pickTarget]);
+  }, [onPickPlace, pickSnap, pickTarget]);
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
       if (ignoreNextClick.current) {
@@ -149,18 +149,9 @@ export function RouteMapView({
         return;
       }
       if (pickTarget && onPickPlace) {
+        if (coarsePointer) return;
         const { lat, lng } = event.latlng;
-        const stop = nearestStop(lat, lng, 80);
-        onPickPlace(
-          stop
-            ? { id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng }
-            : {
-                id: `point:${lat.toFixed(5)},${lng.toFixed(5)}`,
-                label: "Punto en el mapa",
-                lat,
-                lng,
-              }
-        );
+        onPickPlace(placeFromLatLng(lat, lng, pickSnap));
         return;
       }
       if (skipMapClear.current) {
@@ -170,26 +161,21 @@ export function RouteMapView({
       setSelectedStop(null);
       onClearLine?.();
     },
-    [onClearLine, onPickPlace, pickTarget]
+    [coarsePointer, onClearLine, onPickPlace, pickSnap, pickTarget]
   );
   const handleHold = useCallback(
     (lat: number, lng: number) => {
       if (!onHoldPlace) return;
       ignoreNextClick.current = true;
-      const stop = nearestStop(lat, lng, 80);
-      onHoldPlace(
-        stop
-          ? { id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng }
-          : {
-              id: `point:${lat.toFixed(5)},${lng.toFixed(5)}`,
-              label: "Punto en el mapa",
-              lat,
-              lng,
-            }
-      );
+      onHoldPlace(placeFromLatLng(lat, lng, pickSnap));
     },
-    [onHoldPlace]
+    [onHoldPlace, pickSnap]
   );
+  const confirmPickAtCenter = useCallback(() => {
+    const center = mapRef.current?.getCenter();
+    if (!center || !onPickPlace) return;
+    onPickPlace(placeFromLatLng(center.lat, center.lng, pickSnap));
+  }, [onPickPlace, pickSnap]);
   const positions = useMemo(
     () => (variant?.path ?? []).map((point) => [point.lat, point.lng] as LatLngExpression),
     [variant]
@@ -268,11 +254,6 @@ export function RouteMapView({
     setTracking(false);
   };
 
-  const mapHint = pickTarget
-    ? `Toca el mapa para marcar ${pickTarget === "origin" ? "el origen" : "el destino"}`
-    : holdHint
-      ? `Mantén pulsado para marcar ${holdHint === "origin" ? "el origen" : "el destino"}`
-      : null;
   const mapStatus = fleetMode
     ? mapBuses.length > 0
       ? `${mapBuses.length} micros`
@@ -311,8 +292,9 @@ export function RouteMapView({
           skipFit={Boolean(focusPlate)}
         />
         <MapCursor picking={Boolean(pickTarget)} />
+        <BindMap mapRef={mapRef} />
         <MapBackgroundClick onClick={handleMapClick} />
-        <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
+        <MapHold enabled={Boolean(onHoldPlace) && !pickTarget} onHold={handleHold} />
         <FocusUser
           location={userLocation}
           follow={tracking && followUser}
@@ -381,12 +363,63 @@ export function RouteMapView({
         ))}
       </MapContainer>
 
-      {(mapHint || mapStatus) && !selectedStop && (
+      {pickTarget && (
+        <>
+          {coarsePointer && (
+            <div className="pointer-events-none absolute top-1/2 left-1/2 z-[550] -translate-x-1/2 -translate-y-full">
+              <MapPin
+                className="size-10 drop-shadow-md"
+                strokeWidth={2.2}
+                style={{
+                  color: pickTarget === "origin" ? "#0f766e" : "#9f1239",
+                  fill: pickTarget === "origin" ? "#0f766e" : "#9f1239",
+                }}
+              />
+            </div>
+          )}
+          <div className="absolute inset-x-3 bottom-14 z-[550] flex flex-col items-stretch gap-2 sm:inset-x-auto sm:right-3 sm:bottom-3 sm:w-[18rem]">
+            <div className="rounded-2xl border border-border/50 bg-background/90 px-3 py-3 shadow-sm backdrop-blur-xl">
+              <p className="text-sm font-medium">
+                {pickTarget === "origin" ? "Origen" : "Destino"}
+              </p>
+              <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+                {coarsePointer
+                  ? "Mueve el mapa para centrar el punto, o toca un paradero."
+                  : "Toca el mapa o un paradero."}
+              </p>
+              <div className="mt-2.5 flex gap-2">
+                {coarsePointer && (
+                  <Button
+                    type="button"
+                    className="h-10 min-h-10 flex-1 touch-manipulation rounded-full"
+                    onClick={confirmPickAtCenter}
+                  >
+                    Usar este punto
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className={cn(
+                    "h-10 min-h-10 touch-manipulation rounded-full",
+                    coarsePointer ? "px-4" : "flex-1"
+                  )}
+                  onClick={() => onCancelPick?.()}
+                >
+                  Cancelar
+                </Button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+      {(mapStatus || holdHint) && !selectedStop && !pickTarget && (
         <div className="pointer-events-none absolute right-3 top-3 z-[500] rounded-full border border-border/40 bg-background/70 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-xl">
           {mapStatus && <span className="text-foreground">{mapStatus}</span>}
-          {mapHint && (
+          {holdHint && (
             <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
-              {mapHint}
+              Mantén pulsado para marcar{" "}
+              {holdHint === "origin" ? "el origen" : "el destino"}
             </span>
           )}
         </div>
@@ -452,6 +485,54 @@ export function RouteMapView({
       </div>
     </div>
   );
+}
+
+function useCoarsePointer() {
+  const [coarse, setCoarse] = useState(false);
+
+  useEffect(() => {
+    const media = window.matchMedia("(pointer: coarse)");
+    const sync = () => setCoarse(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  return coarse;
+}
+
+function placeFromLatLng(
+  lat: number,
+  lng: number,
+  snapMeters: number,
+  stop?: MapStop
+): TripPlace {
+  const match = stop ?? nearestStop(lat, lng, snapMeters);
+  if (match) {
+    return {
+      id: `stop:${match.id}`,
+      label: match.name,
+      lat: match.lat,
+      lng: match.lng,
+    };
+  }
+  return {
+    id: `point:${lat.toFixed(5)},${lng.toFixed(5)}`,
+    label: "Punto en el mapa",
+    lat,
+    lng,
+  };
+}
+
+function BindMap({ mapRef }: { mapRef: { current: LeafletMap | null } }) {
+  const map = useMap();
+  useEffect(() => {
+    mapRef.current = map;
+    return () => {
+      mapRef.current = null;
+    };
+  }, [map, mapRef]);
+  return null;
 }
 
 function useDarkMap() {
@@ -550,6 +631,7 @@ function MapHold({
     const container = map.getContainer();
     let timer = 0;
     let start: { x: number; y: number; event: PointerEvent } | null = null;
+    let last: PointerEvent | null = null;
     let lastHold = 0;
 
     const placeAt = (lat: number, lng: number) => {
@@ -562,6 +644,7 @@ function MapHold({
       window.clearTimeout(timer);
       timer = 0;
       start = null;
+      last = null;
     };
     const pointers = new Set<number>();
     const down = (event: PointerEvent) => {
@@ -572,16 +655,21 @@ function MapHold({
       }
       if (event.pointerType === "mouse" && event.button !== 0) return;
       start = { x: event.clientX, y: event.clientY, event };
+      last = event;
       timer = window.setTimeout(() => {
-        if (!start) return;
-        const point = map.mouseEventToLatLng(start.event);
+        if (!start || !last) return;
+        const point = map.mouseEventToLatLng(last);
         placeAt(point.lat, point.lng);
+        if (typeof navigator !== "undefined" && navigator.vibrate) {
+          navigator.vibrate(12);
+        }
         clear();
-      }, 550);
+      }, 450);
     };
     const move = (event: PointerEvent) => {
       if (!start) return;
-      if (pointers.size > 1 || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 12) {
+      last = event;
+      if (pointers.size > 1 || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 28) {
         clear();
       }
     };
@@ -679,7 +767,7 @@ function StopLayer({
       const tint = colorRef.current;
       if (chosen) {
         return {
-          radius: close ? 5 : 4,
+          radius: close ? 6 : 5,
           color: darkRef.current ? "#fafafa" : "#ffffff",
           weight: 1.25,
           fillColor: tint,
@@ -689,7 +777,7 @@ function StopLayer({
       }
       if (kind === "endpoint") {
         return {
-          radius: close ? 4 : 3,
+          radius: close ? 5 : 4,
           color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.7)",
           weight: 1,
           fillColor: tint,
@@ -699,7 +787,7 @@ function StopLayer({
       }
       if (kind === "route") {
         return {
-          radius: close ? 2.4 : 1.8,
+          radius: close ? 3.2 : 2.4,
           weight: 0,
           color: tint,
           fillColor: tint,
@@ -709,7 +797,7 @@ function StopLayer({
       }
       const ink = darkRef.current ? "#d4d4d4" : "#525252";
       return {
-        radius: close ? 2 : 1.5,
+        radius: close ? 2.5 : 2,
         weight: 0,
         color: ink,
         fillColor: ink,
