@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { ChevronDown, ChevronUp, PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RouteDetail } from "@/components/transit/route-detail";
@@ -29,6 +29,7 @@ export function TransitShell() {
   const [, startTransition] = useTransition();
   const [cameraNonce, setCameraNonce] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
+  const { inset: keyboardInset, mapRef } = useMobileViewport();
 
   useEffect(() => {
     if (window.matchMedia("(max-width: 767px)").matches) {
@@ -47,6 +48,8 @@ export function TransitShell() {
 
   const selectedLine =
     lines.find((line) => line.id === selectedLineId) ?? null;
+  const searching = query.trim().length > 0;
+  const mobileDetail = Boolean(selectedLine && !searching);
 
   const resolvedVariantId =
     selectedLine &&
@@ -135,6 +138,7 @@ export function TransitShell() {
       line?.variants.find((item) => item.id === variantId) ?? line?.variants[0];
     startTransition(() => {
       setMode("lines");
+      setQuery("");
       setSelectedLineId(lineId);
       setSelectedVariantId(variant?.id ?? null);
       setFocusedPlate(plate ?? null);
@@ -145,17 +149,11 @@ export function TransitShell() {
   const handleQueryChange = (value: string) => {
     setQuery(value);
     if (value.trim()) setPanelOpen(true);
-    if (value.trim()) return;
-    startTransition(() => {
-      setSelectedLineId(null);
-      setSelectedVariantId(null);
-      setFocusedPlate(null);
-    });
   };
 
   return (
-    <div className="relative h-dvh overflow-hidden bg-background text-foreground">
-      <section className="absolute inset-0 z-0">
+    <div className="fixed inset-0 overflow-hidden bg-background text-foreground">
+      <div ref={mapRef} className="absolute inset-0 z-0 overflow-hidden">
         <RouteMap
           line={mapLine}
           variant={mapVariant}
@@ -220,7 +218,7 @@ export function TransitShell() {
           focusPlate={focusedPlate}
           cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}`}
         />
-      </section>
+      </div>
 
       {!panelOpen && (
         <button
@@ -235,9 +233,10 @@ export function TransitShell() {
 
       <aside
         className={cn(
-          "z-20 flex flex-col overflow-hidden border-border/50 bg-background/80 shadow-sm backdrop-blur-2xl transition-all duration-200",
-          "max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-3xl max-md:border-t max-md:pb-[env(safe-area-inset-bottom)]",
-          panelOpen
+          "z-20 flex flex-col overflow-hidden border-border/50 bg-background/80 shadow-sm backdrop-blur-2xl transition-[height,transform,opacity] duration-200",
+          "max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-3xl max-md:border-t",
+          keyboardInset === 0 && "max-md:pb-[env(safe-area-inset-bottom)]",
+          panelOpen || searching
             ? "max-md:h-[min(56dvh,34rem)]"
             : "max-md:h-[calc(7rem+env(safe-area-inset-bottom))]",
           "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),22rem)] md:rounded-2xl md:border",
@@ -245,6 +244,15 @@ export function TransitShell() {
             ? "md:translate-x-0 md:opacity-100"
             : "md:pointer-events-none md:-translate-x-[calc(100%+1.5rem)] md:opacity-0"
         )}
+        style={
+          keyboardInset > 0
+            ? {
+                bottom: keyboardInset,
+                height: `min(34rem, calc(100dvh - ${keyboardInset}px))`,
+                paddingBottom: 0,
+              }
+            : undefined
+        }
       >
         <button
           type="button"
@@ -316,7 +324,10 @@ export function TransitShell() {
         </div>
 
         {mode === "plan" ? (
-          <div className="min-h-0 flex-1">
+          <div
+            className="min-h-0 flex-1"
+            onFocusCapture={() => setPanelOpen(true)}
+          >
             <TripPlanner
               selectedId={trip?.id ?? null}
               origin={origin}
@@ -339,25 +350,31 @@ export function TransitShell() {
           </div>
         ) : (
           <>
-            <div className={cn("shrink-0 px-3 pb-2", selectedLine && "max-md:hidden")}>
+            <div className="shrink-0 px-3 pb-2">
               <RouteSearch
                 resultCount={filteredLines.length}
                 query={query}
                 onQueryChange={handleQueryChange}
+                onFocus={() => setPanelOpen(true)}
               />
             </div>
 
-            <div className={cn("min-h-0 flex-1", selectedLine && "max-md:hidden")}>
+            <div className={cn("min-h-0 flex-1", mobileDetail && "max-md:hidden")}>
               <RouteList
-                key={query.trim() ? "search" : "all"}
-                lines={query.trim() ? filteredLines : lines}
+                key={searching ? "search" : "all"}
+                lines={searching ? filteredLines : lines}
                 selectedLineId={selectedLineId}
                 onSelectLine={handleSelectLine}
               />
             </div>
 
             {selectedLine && resolvedVariantId && (
-              <>
+              <div
+                className={cn(
+                  "max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col",
+                  searching && "max-md:hidden"
+                )}
+              >
                 <button
                   type="button"
                   className="shrink-0 px-3 pb-1 text-left text-[12px] text-muted-foreground md:hidden"
@@ -385,11 +402,84 @@ export function TransitShell() {
                   liveStatus={live.status}
                   className="max-md:max-h-none max-md:flex-1 max-md:border-t-0"
                 />
-              </>
+              </div>
             )}
           </>
         )}
       </aside>
     </div>
   );
+}
+
+function useMobileViewport() {
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [inset, setInset] = useState(0);
+
+  useEffect(() => {
+    const node = mapRef.current;
+    const viewport = window.visualViewport;
+    let layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    let layoutWidth = document.documentElement.clientWidth;
+
+    const mobile = () => window.matchMedia("(max-width: 767px)").matches;
+
+    const pinMap = (keyboardOpen: boolean) => {
+      if (!node) return;
+      if (!mobile()) {
+        node.style.width = "";
+        node.style.height = "";
+        return;
+      }
+      if (!keyboardOpen) {
+        layoutWidth = document.documentElement.clientWidth;
+        layoutHeight = Math.max(
+          layoutHeight,
+          window.innerHeight,
+          document.documentElement.clientHeight
+        );
+      }
+      node.style.width = `${layoutWidth}px`;
+      node.style.height = `${layoutHeight}px`;
+    };
+
+    const sync = () => {
+      window.scrollTo(0, 0);
+      if (!mobile()) {
+        pinMap(false);
+        setInset(0);
+        return;
+      }
+      const visible = viewport
+        ? viewport.height + viewport.offsetTop
+        : window.innerHeight;
+      const next = Math.round(layoutHeight - visible);
+      const keyboardOpen = next > 48;
+      pinMap(keyboardOpen);
+      setInset(keyboardOpen ? next : 0);
+    };
+
+    const resetLayout = () => {
+      layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+      layoutWidth = document.documentElement.clientWidth;
+      sync();
+    };
+
+    sync();
+    viewport?.addEventListener("resize", sync);
+    viewport?.addEventListener("scroll", sync);
+    window.addEventListener("resize", sync);
+    window.addEventListener("orientationchange", resetLayout);
+    window.addEventListener("focusin", sync);
+    window.addEventListener("focusout", sync);
+    return () => {
+      viewport?.removeEventListener("resize", sync);
+      viewport?.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("orientationchange", resetLayout);
+      window.removeEventListener("focusin", sync);
+      window.removeEventListener("focusout", sync);
+    };
+  }, []);
+
+  return { inset, mapRef };
 }

@@ -7,12 +7,14 @@ type RouteSearchProps = {
   resultCount: number;
   query: string;
   onQueryChange: (value: string) => void;
+  onFocus?: () => void;
 };
 
 export function RouteSearch({
   resultCount,
   query,
   onQueryChange,
+  onFocus,
 }: RouteSearchProps) {
   const searching = query.trim().length > 0;
 
@@ -23,8 +25,13 @@ export function RouteSearch({
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
         placeholder="Buscar"
-        className="h-10 border-border/50 bg-muted/40 pr-8 pl-8 text-sm shadow-none md:h-8"
+        className="h-10 border-border/50 bg-muted/40 pr-8 pl-8 text-base shadow-none md:h-8 md:text-sm"
         aria-label="Buscar línea o paradero"
+        autoComplete="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="search"
+        onFocus={onFocus}
       />
       {searching && (
         <button

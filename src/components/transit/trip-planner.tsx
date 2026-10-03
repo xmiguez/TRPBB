@@ -383,7 +383,11 @@ function PlaceField({
             value={query}
             placeholder={placeholder}
             aria-label={label}
-            className="h-10 border-border/50 bg-muted/40 pl-7 text-sm shadow-none"
+            className="h-10 border-border/50 bg-muted/40 pl-7 text-base shadow-none md:text-sm"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
             onChange={(event) => {
               setQuery(event.target.value);
               setOpen(true);
