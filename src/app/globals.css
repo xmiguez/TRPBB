@@ -162,62 +162,6 @@
   border-color: var(--border);
 }
 
-.leaflet-control-zoom {
-  border: none !important;
-  margin-right: 12px !important;
-  margin-bottom: 12px !important;
-  box-shadow: none !important;
-}
-
-.leaflet-control-zoom a {
-  width: 32px !important;
-  height: 32px !important;
-  line-height: 32px !important;
-  border: 1px solid color-mix(in oklch, var(--border) 40%, transparent) !important;
-  background: color-mix(in oklch, var(--background) 70%, transparent) !important;
-  color: var(--foreground) !important;
-  backdrop-filter: blur(16px);
-}
-
-.leaflet-control-zoom a:first-child {
-  border-radius: 999px 999px 0 0 !important;
-}
-
-.leaflet-control-zoom a:last-child {
-  border-radius: 0 0 999px 999px !important;
-  border-top: none !important;
-}
-
-.leaflet-control-attribution {
-  background: transparent !important;
-  color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
-  font-size: 10px;
-  margin: 0 8px 4px 0 !important;
-}
-
-.leaflet-control-attribution a {
-  color: inherit;
-}
-
-.dark .leaflet-bar a {
-  background: color-mix(in oklch, var(--background) 70%, transparent);
-  color: var(--foreground);
-  border-bottom-color: var(--border);
-}
-
-.dark .leaflet-bar a:hover {
-  background: var(--muted);
-}
-
-.dark .leaflet-control-attribution {
-  background: transparent;
-  color: #a3a3a3;
-}
-
-.dark .leaflet-control-attribution a {
-  color: #d4d4d4;
-}
-
 .leaflet-container img {
   max-width: none;
   max-height: none;

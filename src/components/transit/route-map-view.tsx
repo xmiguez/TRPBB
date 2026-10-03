@@ -2,25 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from "react";
 import {
+  circle,
   circleMarker,
+  Circle as LeafletCircle,
   CircleMarker as LeafletCircleMarker,
   DomEvent,
   layerGroup,
   type LatLngBoundsExpression,
   type LatLngExpression,
   type LeafletMouseEvent,
+  type Map as LeafletMap,
 } from "leaflet";
 import { divIcon } from "leaflet";
 import { Bus, LocateFixed } from "lucide-react";
 import {
-  Circle,
-  CircleMarker,
   MapContainer,
   Marker,
   Polyline,
   Popup,
-  Tooltip,
-  ZoomControl,
   TileLayer,
   useMap,
 } from "react-leaflet";
@@ -42,8 +41,6 @@ import { cn } from "@/lib/utils";
 
 const CITY_CENTER: LatLngExpression = [-36.827, -73.05];
 const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY ?? "";
-const CARTO_ATTR =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
 const CARTO_POSITRON = `https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
 const CARTO_DARK_MATTER = `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
 
@@ -102,9 +99,12 @@ export function RouteMapView({
     ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)
     : null;
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
+  const [tracking, setTracking] = useState(false);
+  const [followUser, setFollowUser] = useState(false);
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [focusToken, setFocusToken] = useState(0);
+  const userLocationRef = useRef<UserLocation | null>(null);
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
   const skipMapClear = useRef(false);
   const ignoreNextClick = useRef(false);
@@ -212,30 +212,60 @@ export function RouteMapView({
     [tripPaths]
   );
 
-  const showMyLocation = () => {
+  useEffect(() => {
+    if (!tracking) {
+      setUserLocation(null);
+      userLocationRef.current = null;
+      setLocating(false);
+      setFollowUser(false);
+      return;
+    }
     if (!navigator.geolocation) {
       setLocationError("Este navegador no entrega la ubicación.");
+      setTracking(false);
       return;
     }
 
     setLocating(true);
     setLocationError(null);
-    navigator.geolocation.getCurrentPosition(
+    const watchId = navigator.geolocation.watchPosition(
       (position) => {
-        setUserLocation({
+        const next = {
           lat: position.coords.latitude,
           lng: position.coords.longitude,
           accuracy: position.coords.accuracy,
-        });
-        setFocusToken((token) => token + 1);
+        };
+        userLocationRef.current = next;
+        setUserLocation(next);
         setLocating(false);
       },
       () => {
+        if (userLocationRef.current) return;
         setLocating(false);
         setLocationError("No se pudo usar tu ubicación. Revisa el permiso del navegador.");
+        setTracking(false);
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 }
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 }
     );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [tracking]);
+
+  const toggleMyLocation = () => {
+    if (!tracking) {
+      setFollowUser(true);
+      setFocusToken((token) => token + 1);
+      setTracking(true);
+      return;
+    }
+    if (!followUser) {
+      setFollowUser(true);
+      setFocusToken((token) => token + 1);
+      return;
+    }
+    setTracking(false);
   };
 
   const mapHint = pickTarget
@@ -263,16 +293,14 @@ export function RouteMapView({
         className="h-full w-full"
         style={{ height: "100%", width: "100%" }}
         zoomControl={false}
+        attributionControl={false}
         scrollWheelZoom={false}
         zoomSnap={0}
         zoomDelta={0.5}
       >
         <SmoothWheelZoom />
-        <ZoomControl position="bottomright" />
-        <MapCredit />
         <TileLayer
           key={darkMap ? "carto-dark" : "carto-positron"}
-          attribution={CARTO_ATTR}
           url={darkMap ? CARTO_DARK_MATTER : CARTO_POSITRON}
           maxZoom={20}
           keepBuffer={4}
@@ -285,36 +313,14 @@ export function RouteMapView({
         <MapCursor picking={Boolean(pickTarget)} />
         <MapBackgroundClick onClick={handleMapClick} />
         <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
-        <FocusUser location={userLocation} token={focusToken} />
+        <FocusUser
+          location={userLocation}
+          follow={tracking && followUser}
+          token={focusToken}
+          onUserMove={() => setFollowUser(false)}
+        />
+        <UserLocationLayer location={userLocation} />
         <FocusBus plate={focusPlate} bus={focusedBus} />
-        {userLocation && (
-          <>
-            <Circle
-              center={[userLocation.lat, userLocation.lng]}
-              radius={Math.max(userLocation.accuracy, 20)}
-              pathOptions={{
-                color: "#2563eb",
-                weight: 1,
-                fillColor: "#2563eb",
-                fillOpacity: 0.12,
-              }}
-            />
-            <CircleMarker
-              center={[userLocation.lat, userLocation.lng]}
-              radius={8}
-              pathOptions={{
-                color: "#ffffff",
-                weight: 3,
-                fillColor: "#2563eb",
-                fillOpacity: 1,
-              }}
-            >
-              <Tooltip direction="top" offset={[0, -8]}>
-                Tu ubicación
-              </Tooltip>
-            </CircleMarker>
-          </>
-        )}
         {tripLines.length === 0 && positions.length > 1 && (
           <MemoRouteLine positions={positions} color={color} dark={darkMap} />
         )}
@@ -393,7 +399,7 @@ export function RouteMapView({
         />
       )}
 
-      <div className="absolute right-3 bottom-20 z-[500] flex max-w-[16rem] flex-col items-end gap-1.5">
+      <div className="absolute right-3 bottom-3 z-[500] flex max-w-[16rem] flex-col items-end gap-1.5">
         {locationError && (
           <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
             {locationError}
@@ -425,12 +431,21 @@ export function RouteMapView({
         </Button>
         <Button
           type="button"
-          variant="outline"
+          variant={tracking ? "default" : "outline"}
           size="icon"
-          aria-label="Mostrar mi ubicación"
-          disabled={locating}
-          onClick={showMyLocation}
-          className="size-8 rounded-full border-border/40 bg-background/70 shadow-none backdrop-blur-xl"
+          aria-label={
+            tracking
+              ? followUser
+                ? "Dejar de seguir mi ubicación"
+                : "Volver a centrar mi ubicación"
+              : "Seguir mi ubicación"
+          }
+          aria-pressed={tracking}
+          onClick={toggleMyLocation}
+          className={cn(
+            "size-8 rounded-full border-border/40 shadow-none backdrop-blur-xl",
+            !tracking && "bg-background/70"
+          )}
         >
           <LocateFixed className={cn("size-4", locating && "animate-pulse")} />
         </Button>
@@ -491,9 +506,9 @@ function RouteLine({
   );
   const halo = useMemo(
     () => ({
-      color: dark ? "#f8fafc" : "#ffffff",
-      weight: dark ? 9 : 8,
-      opacity: dark ? 0.92 : 0.8,
+      color: dark ? "#f4f4f5" : "#ffffff",
+      weight: 6,
+      opacity: dark ? 0.22 : 0.45,
       lineJoin: "round" as const,
       lineCap: "round" as const,
     }),
@@ -502,8 +517,8 @@ function RouteLine({
   const line = useMemo(
     () => ({
       color: stroke,
-      weight: 5,
-      opacity: 1,
+      weight: 3.5,
+      opacity: 0.82,
       lineJoin: "round" as const,
       lineCap: "round" as const,
     }),
@@ -613,16 +628,6 @@ function MapBackgroundClick({ onClick }: { onClick: (event: LeafletMouseEvent) =
   return null;
 }
 
-function MapCredit() {
-  const map = useMap();
-
-  useEffect(() => {
-    map.attributionControl?.setPrefix(false);
-  }, [map]);
-
-  return null;
-}
-
 function MapCursor({ picking }: { picking: boolean }) {
   const map = useMap();
 
@@ -674,41 +679,41 @@ function StopLayer({
       const tint = colorRef.current;
       if (chosen) {
         return {
-          radius: close ? 6 : 5,
+          radius: close ? 5 : 4,
           color: darkRef.current ? "#fafafa" : "#ffffff",
-          weight: 2,
-          fillColor: tint,
-          fillOpacity: 1,
-          bubblingMouseEvents: false as const,
-        };
-      }
-      if (kind === "endpoint") {
-        return {
-          radius: close ? 4.5 : 3.5,
-          color: darkRef.current ? "#171717" : "#ffffff",
-          weight: 1,
+          weight: 1.25,
           fillColor: tint,
           fillOpacity: 0.95,
           bubblingMouseEvents: false as const,
         };
       }
+      if (kind === "endpoint") {
+        return {
+          radius: close ? 4 : 3,
+          color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.7)",
+          weight: 1,
+          fillColor: tint,
+          fillOpacity: 0.88,
+          bubblingMouseEvents: false as const,
+        };
+      }
       if (kind === "route") {
         return {
-          radius: close ? 3 : 2.25,
+          radius: close ? 2.4 : 1.8,
           weight: 0,
           color: tint,
           fillColor: tint,
-          fillOpacity: 0.8,
+          fillOpacity: 0.62,
           bubblingMouseEvents: false as const,
         };
       }
       const ink = darkRef.current ? "#d4d4d4" : "#525252";
       return {
-        radius: close ? 2.25 : 1.75,
+        radius: close ? 2 : 1.5,
         weight: 0,
         color: ink,
         fillColor: ink,
-        fillOpacity: darkRef.current ? 0.38 : 0.42,
+        fillOpacity: darkRef.current ? 0.28 : 0.32,
         bubblingMouseEvents: false as const,
       };
     };
@@ -981,21 +986,145 @@ function FocusBus({
   return null;
 }
 
-function FocusUser({
-  location,
-  token,
-}: {
-  location: UserLocation | null;
-  token: number;
-}) {
+function mapZooming(map: LeafletMap) {
+  const view = map as LeafletMap & { _zooming?: boolean; _animatingZoom?: boolean };
+  return Boolean(view._zooming || view._animatingZoom);
+}
+
+function UserLocationLayer({ location }: { location: UserLocation | null }) {
   const map = useMap();
+  const accuracyRef = useRef<LeafletCircle | null>(null);
+  const dotRef = useRef<LeafletCircleMarker | null>(null);
+  const pendingRef = useRef<UserLocation | null>(null);
+  const zoomingRef = useRef(false);
+
+  const apply = (next: UserLocation) => {
+    const latlng: [number, number] = [next.lat, next.lng];
+    const radius = Math.max(next.accuracy, 20);
+    if (!accuracyRef.current || !dotRef.current) {
+      accuracyRef.current = circle(latlng, {
+        radius,
+        color: "#2563eb",
+        weight: 1,
+        fillColor: "#2563eb",
+        fillOpacity: 0.12,
+        interactive: false,
+      }).addTo(map);
+      dotRef.current = circleMarker(latlng, {
+        radius: 8,
+        color: "#ffffff",
+        weight: 3,
+        fillColor: "#2563eb",
+        fillOpacity: 1,
+        bubblingMouseEvents: false,
+      }).addTo(map);
+      dotRef.current.bindTooltip("Tu ubicación", { direction: "top", offset: [0, -8] });
+      return;
+    }
+    accuracyRef.current.setLatLng(latlng);
+    accuracyRef.current.setRadius(radius);
+    dotRef.current.setLatLng(latlng);
+  };
+
+  const clear = () => {
+    accuracyRef.current?.remove();
+    dotRef.current?.remove();
+    accuracyRef.current = null;
+    dotRef.current = null;
+    pendingRef.current = null;
+  };
 
   useEffect(() => {
-    if (!location || token === 0) return;
-    map.flyTo([location.lat, location.lng], Math.max(map.getZoom(), 16), {
-      duration: 0.6,
-    });
-  }, [location, map, token]);
+    const start = () => {
+      zoomingRef.current = true;
+    };
+    const end = () => {
+      zoomingRef.current = false;
+      if (pendingRef.current) {
+        apply(pendingRef.current);
+        pendingRef.current = null;
+      }
+    };
+    map.on("zoomstart", start);
+    map.on("zoomend", end);
+    map.on("moveend", end);
+    return () => {
+      map.off("zoomstart", start);
+      map.off("zoomend", end);
+      map.off("moveend", end);
+      clear();
+    };
+  }, [map]);
+
+  useEffect(() => {
+    if (!location) {
+      clear();
+      return;
+    }
+    if (zoomingRef.current || mapZooming(map)) {
+      pendingRef.current = location;
+      return;
+    }
+    apply(location);
+  }, [location, map]);
+
+  return null;
+}
+
+function FocusUser({
+  location,
+  follow,
+  token,
+  onUserMove,
+}: {
+  location: UserLocation | null;
+  follow: boolean;
+  token: number;
+  onUserMove: () => void;
+}) {
+  const map = useMap();
+  const onUserMoveRef = useRef(onUserMove);
+  onUserMoveRef.current = onUserMove;
+  const didFly = useRef(false);
+  const lastToken = useRef(token);
+  const programmatic = useRef(false);
+
+  useEffect(() => {
+    const mark = () => {
+      if (!programmatic.current) onUserMoveRef.current();
+    };
+    map.on("dragstart", mark);
+    return () => {
+      map.off("dragstart", mark);
+    };
+  }, [map]);
+
+  useEffect(() => {
+    if (!follow) {
+      didFly.current = false;
+      return;
+    }
+    if (!location) return;
+    if (mapZooming(map)) return;
+    const recenter = token !== lastToken.current;
+    lastToken.current = token;
+    programmatic.current = true;
+    const release = () => {
+      programmatic.current = false;
+    };
+    map.once("moveend", release);
+    window.setTimeout(release, 700);
+    if (!didFly.current || recenter) {
+      didFly.current = true;
+      map.flyTo([location.lat, location.lng], Math.max(map.getZoom(), 16), {
+        duration: 0.55,
+      });
+      return;
+    }
+    const here = map.getCenter();
+    if (map.distance(here, [location.lat, location.lng]) < 10) return;
+    map.panTo([location.lat, location.lng], { animate: false });
+  }, [follow, location, map, token]);
 
   return null;
 }
