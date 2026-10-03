@@ -1,7 +1,5 @@
 "use client";
 
-import { Bus, MapPinned, Route } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import type { BusLine, LiveBus, LiveBusStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -11,7 +9,6 @@ type RouteDetailProps = {
   onSelectVariant: (variantId: string) => void;
   buses: LiveBus[];
   liveStatus: LiveBusStatus;
-  liveUpdatedAt: string | null;
 };
 
 export function RouteDetail({
@@ -20,7 +17,6 @@ export function RouteDetail({
   onSelectVariant,
   buses,
   liveStatus,
-  liveUpdatedAt,
 }: RouteDetailProps) {
   const variant =
     line.variants.find((item) => item.id === selectedVariantId) ??
@@ -29,101 +25,62 @@ export function RouteDetail({
   if (!variant) return null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col border-t border-border/70 bg-background">
-      <div className="shrink-0 space-y-2.5 px-4 py-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold tracking-tight">
-              {line.code} · {variant.destination}
-            </h2>
-            <p className="mt-0.5 truncate text-sm text-muted-foreground">
-              {variant.name}
-            </p>
-          </div>
-          <Badge
-            variant="outline"
-            className="shrink-0 rounded-md border-border/80 px-2 py-0.5 text-[11px] font-medium shadow-none"
-          >
-            {line.operator}
-          </Badge>
-        </div>
-
-        {line.variants.length > 1 && (
-          <div className="flex flex-wrap gap-1.5">
-            {line.variants.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectVariant(item.id)}
-                className={cn(
-                  "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors duration-200",
-                  item.id === variant.id
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border/80 bg-background text-muted-foreground hover:border-border hover:text-foreground"
-                )}
-              >
-                {item.code}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="space-y-1 text-sm leading-snug">
-          <p className="flex min-w-0 items-center gap-2">
-            <MapPinned className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">
-              <span className="text-muted-foreground">Origen · </span>
-              {variant.origin}
+    <div className="flex max-h-[42%] min-h-0 shrink-0 flex-col border-t border-border/40">
+      <div className="shrink-0 space-y-1.5 px-3 pt-2.5 pb-1.5">
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-tight">
+            {line.code}
+            <span className="font-normal text-muted-foreground">
+              {" "}
+              · {variant.destination}
             </span>
-          </p>
-          <p className="flex min-w-0 items-center gap-2">
-            <Route className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate">
-              <span className="text-muted-foreground">Destino · </span>
-              {variant.destination}
-            </span>
-          </p>
-          {variant.schedule && (
-            <p className="text-[11px] leading-snug text-muted-foreground/70">
-              {variant.schedule}
-            </p>
-          )}
-        </div>
-        <LiveBuses status={liveStatus} buses={buses} updatedAt={liveUpdatedAt} />
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col border-t border-border/70">
-        <p className="shrink-0 px-4 pt-3 pb-1 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-          Hitos principales
-        </p>
-        <ol className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
-          {variant.landmarks.map((stop, index) => {
-            const endpoint =
-              index === 0 || index === variant.landmarks.length - 1;
-
-            return (
-              <li
-                key={stop.id}
-                className="flex items-start gap-3 border-b border-border/50 py-2.5 last:border-b-0"
-              >
-                <span
+          </h2>
+          {line.variants.length > 1 && (
+            <div className="flex shrink-0 gap-0.5">
+              {line.variants.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectVariant(item.id)}
                   className={cn(
-                    "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tabular-nums",
-                    endpoint
+                    "rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                    item.id === variant.id
                       ? "bg-foreground text-background"
-                      : "bg-muted text-muted-foreground"
+                      : "text-muted-foreground hover:text-foreground"
                   )}
                 >
-                  {index + 1}
-                </span>
-                <span className="min-w-0 text-sm leading-snug text-foreground">
-                  {stop.name}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
+                  {item.id.endsWith("-R") ? "Vuelta" : "Ida"}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {variant.schedule && (
+          <p className="truncate text-[11px] text-muted-foreground">
+            {variant.schedule}
+          </p>
+        )}
+        <LiveBuses status={liveStatus} buses={buses} />
       </div>
+
+      <ol className="min-h-0 flex-1 overflow-y-auto px-3 pb-2.5">
+        {variant.landmarks.map((stop, index) => {
+          const endpoint =
+            index === 0 || index === variant.landmarks.length - 1;
+          return (
+            <li
+              key={stop.id}
+              className={cn(
+                "flex gap-2 py-1 text-[12px] leading-snug",
+                endpoint ? "text-foreground" : "text-muted-foreground"
+              )}
+            >
+              <span className="mt-[7px] size-1 shrink-0 rounded-full bg-current opacity-50" />
+              <span className="min-w-0">{stop.name}</span>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -131,53 +88,35 @@ export function RouteDetail({
 function LiveBuses({
   status,
   buses,
-  updatedAt,
 }: {
   status: LiveBusStatus;
   buses: LiveBus[];
-  updatedAt: string | null;
 }) {
-  const updatedLabel = updatedAt
-    ? new Date(updatedAt).toLocaleTimeString("es-CL", {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : null;
+  if (status === "loading") {
+    return <p className="text-[11px] text-muted-foreground">Buscando micros…</p>;
+  }
+  if (status === "error") {
+    return (
+      <p className="text-[11px] text-muted-foreground">Sin posición en vivo.</p>
+    );
+  }
+  if (status === "live" && buses.length === 0) {
+    return (
+      <p className="text-[11px] text-muted-foreground">Ningún micro reportando.</p>
+    );
+  }
+  if (status !== "live") return null;
 
   return (
-    <div className="rounded-lg border border-border/70 bg-muted/40 px-3 py-2">
-      <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
-        <Bus className="size-3.5" />
-        En circulación
-        {updatedLabel && status === "live" && (
-          <span className="ml-auto normal-case tracking-normal">{updatedLabel}</span>
-        )}
-      </p>
-      {status === "loading" && (
-        <p className="mt-1 text-sm text-muted-foreground">Buscando micros…</p>
-      )}
-      {status === "error" && (
-        <p className="mt-1 text-sm text-muted-foreground">
-          No se pudo leer la posición en vivo.
-        </p>
-      )}
-      {status === "live" && buses.length === 0 && (
-        <p className="mt-1 text-sm text-muted-foreground">
-          Ningún micro está reportando este recorrido.
-        </p>
-      )}
-      {status === "live" && buses.length > 0 && (
-        <ul className="mt-1.5 flex flex-wrap gap-1.5">
-          {buses.map((bus) => (
-            <li
-              key={bus.plate}
-              className="rounded-md bg-foreground px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-background"
-            >
-              {bus.plate}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <ul className="flex flex-wrap gap-1">
+      {buses.map((bus) => (
+        <li
+          key={bus.plate}
+          className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+        >
+          {bus.plate}
+        </li>
+      ))}
+    </ul>
   );
 }

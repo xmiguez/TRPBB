@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState, useTransition } from "react";
-import { Bus, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RouteDetail } from "@/components/transit/route-detail";
 import { RouteList } from "@/components/transit/route-list";
@@ -26,8 +26,9 @@ export function TransitShell() {
   const [origin, setOrigin] = useState<TripPlace | null>(null);
   const [destination, setDestination] = useState<TripPlace | null>(null);
   const [pickTarget, setPickTarget] = useState<"origin" | "destination" | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
   const [cameraNonce, setCameraNonce] = useState(0);
+  const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
   const handleTripSelect = useCallback((plan: TripPlan | null, focusMap?: boolean) => {
     setTrip(plan);
     if (focusMap) setCameraNonce((nonce) => nonce + 1);
@@ -72,7 +73,10 @@ export function TransitShell() {
       : null;
   const liveRoute = tripLive?.code ?? selectedLine?.code ?? null;
   const live = useLiveBuses(liveRoute, liveRoute ? "both" : null);
-  const variantBuses = live.buses.filter((bus) => bus.direction === liveDirection);
+  const visibleBuses = focusedPlate
+    ? live.buses.filter((bus) => bus.plate === focusedPlate)
+    : live.buses;
+  const variantBuses = visibleBuses.filter((bus) => bus.direction === liveDirection);
   const tripPaths = useMemo(
     () =>
       mode === "plan" && trip
@@ -111,11 +115,12 @@ export function TransitShell() {
     return pins;
   }, [destination, mode, origin, trip]);
 
-  const handleSelectLine = (lineId: string, variantId?: string) => {
+  const handleSelectLine = (lineId: string, variantId?: string, plate?: string) => {
     if (lineId === selectedLineId && !variantId) {
       startTransition(() => {
         setSelectedLineId(null);
         setSelectedVariantId(null);
+        setFocusedPlate(null);
       });
       return;
     }
@@ -126,6 +131,7 @@ export function TransitShell() {
       setMode("lines");
       setSelectedLineId(lineId);
       setSelectedVariantId(variant?.id ?? null);
+      setFocusedPlate(plate ?? null);
       setPanelOpen(true);
     });
   };
@@ -136,6 +142,7 @@ export function TransitShell() {
     startTransition(() => {
       setSelectedLineId(null);
       setSelectedVariantId(null);
+      setFocusedPlate(null);
     });
   };
 
@@ -148,15 +155,16 @@ export function TransitShell() {
           buses={live.buses}
           tripPaths={tripPaths}
           tripPins={tripPins}
-          isTransitioning={isPending}
           onSelectLine={handleSelectLine}
           onClearLine={
             mode === "plan"
               ? undefined
               : () => {
+                  if (!selectedLineId && !focusedPlate) return;
                   startTransition(() => {
                     setSelectedLineId(null);
                     setSelectedVariantId(null);
+                    setFocusedPlate(null);
                   });
                 }
           }
@@ -177,71 +185,49 @@ export function TransitShell() {
           }
           holdHint={mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
           updatedAt={live.updatedAt}
-          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${cameraNonce}`}
+          focusPlate={focusedPlate}
+          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}`}
         />
       </section>
 
-      <header className="absolute top-3 left-3 z-30 flex h-14 w-[min(calc(100%-1.5rem),26rem)] items-center justify-between rounded-2xl border border-border/70 bg-background/80 px-3 shadow-lg backdrop-blur-xl md:px-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-md border border-border/80 bg-primary text-primary-foreground">
-            <Bus className="size-4" aria-hidden />
-          </div>
-          <div className="min-w-0 leading-tight">
-            <p className="text-sm font-semibold tracking-tight">TRPBB</p>
-            <p className="truncate text-[11px] text-muted-foreground">
-              Recorridos del Gran Concepción
-            </p>
-          </div>
-        </div>
-
-        <Button
+      {!panelOpen && (
+        <button
           type="button"
-          variant="outline"
-          size="sm"
-          className="gap-2 rounded-md border-border/80 bg-background/70 transition-all duration-200"
-          onClick={() => setPanelOpen((open) => !open)}
+          onClick={() => setPanelOpen(true)}
+          className="absolute top-3 left-3 z-30 flex h-10 items-center rounded-full border border-border/50 bg-background/70 px-4 text-sm font-semibold tracking-tight shadow-sm backdrop-blur-xl transition-colors hover:bg-background/90"
+          aria-label="Abrir panel"
         >
-          {panelOpen ? (
-            <>
-              <PanelLeftClose className="size-4" />
-              Mapa
-            </>
-          ) : (
-            <>
-              <PanelLeftOpen className="size-4" />
-              Líneas
-            </>
-          )}
-        </Button>
-      </header>
+          TRPBB
+        </button>
+      )}
 
       <aside
         className={cn(
-          "absolute top-[4.75rem] left-3 bottom-3 z-20 flex w-[min(calc(100%-1.5rem),26rem)] flex-col overflow-hidden rounded-2xl border border-border/70 bg-background/85 shadow-lg backdrop-blur-xl transition-all duration-200",
+          "absolute top-3 left-3 bottom-3 z-20 flex w-[min(calc(100%-1.5rem),22rem)] flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/70 shadow-sm backdrop-blur-2xl transition-all duration-200",
           panelOpen
             ? "translate-x-0 opacity-100"
             : "pointer-events-none -translate-x-[calc(100%+1.5rem)] opacity-0"
         )}
       >
-        <div className="shrink-0 border-b border-border/70 px-4 py-3">
-          <div className="grid grid-cols-2 rounded-lg bg-muted/80 p-1">
+        <div className="flex shrink-0 items-center gap-1 px-2.5 pt-2 pb-1.5">
+          <div className="flex min-w-0 flex-1 rounded-md bg-muted/50 p-0.5 text-[13px] font-medium">
             <button
               type="button"
               onClick={() => setMode("lines")}
               className={cn(
-                "rounded-md px-2 py-1.5 text-sm font-medium transition-colors duration-200",
+                "flex-1 rounded px-2 py-1 transition-colors",
                 mode === "lines"
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              Recorridos
+              Líneas
             </button>
             <button
               type="button"
               onClick={() => setMode("plan")}
               className={cn(
-                "rounded-md px-2 py-1.5 text-sm font-medium transition-colors duration-200",
+                "flex-1 rounded px-2 py-1 transition-colors",
                 mode === "plan"
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
@@ -250,6 +236,15 @@ export function TransitShell() {
               Planificar
             </button>
           </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cerrar panel"
+            onClick={() => setPanelOpen(false)}
+          >
+            <PanelLeftClose className="size-4" />
+          </Button>
         </div>
 
         {mode === "plan" ? (
@@ -273,8 +268,7 @@ export function TransitShell() {
           </div>
         ) : (
           <>
-            <div className="relative space-y-3 border-b border-border/70 px-4 py-4">
-              <h1 className="text-lg font-semibold tracking-tight">Líneas</h1>
+            <div className="shrink-0 px-3 pb-2">
               <RouteSearch
                 resultCount={filteredLines.length}
                 query={query}
@@ -282,12 +276,7 @@ export function TransitShell() {
               />
             </div>
 
-            <div
-              className={cn(
-                "min-h-0",
-                selectedLine ? "h-40 shrink-0" : "flex-1"
-              )}
-            >
+            <div className="min-h-0 flex-1">
               <RouteList
                 key={query.trim() ? "search" : "all"}
                 lines={query.trim() ? filteredLines : lines}
@@ -297,18 +286,19 @@ export function TransitShell() {
             </div>
 
             {selectedLine && resolvedVariantId && (
-              <div className="min-h-0 flex-1 overflow-hidden">
-                <RouteDetail
-                  line={selectedLine}
-                  selectedVariantId={resolvedVariantId}
-                  onSelectVariant={(variantId) => {
-                    startTransition(() => setSelectedVariantId(variantId));
-                  }}
-                  buses={variantBuses}
-                  liveStatus={live.status}
-                  liveUpdatedAt={live.updatedAt}
-                />
-              </div>
+              <RouteDetail
+                key={`${selectedLine.id}-${resolvedVariantId}`}
+                line={selectedLine}
+                selectedVariantId={resolvedVariantId}
+                onSelectVariant={(variantId) => {
+                  startTransition(() => {
+                    setFocusedPlate(null);
+                    setSelectedVariantId(variantId);
+                  });
+                }}
+                buses={variantBuses}
+                liveStatus={live.status}
+              />
             )}
           </>
         )}

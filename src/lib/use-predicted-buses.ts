@@ -72,6 +72,10 @@ export function usePredictedBuses(
   lineRef.current = line;
   variantRef.current = variant;
 
+  const lineId = line?.id ?? null;
+  const variantId = variant?.id ?? null;
+  const busesKey = buses.map((bus) => `${bus.plate}:${bus.seenAt}`).join("|");
+
   useEffect(() => {
     const project = () => {
       const now = Date.now();
@@ -98,9 +102,9 @@ export function usePredictedBuses(
     };
 
     project();
-    const timer = window.setInterval(project, buses.length > 40 ? 1000 : 500);
+    const timer = window.setInterval(project, busesRef.current.length > 40 ? 1000 : 500);
     return () => window.clearInterval(timer);
-  }, [buses, line, variant]);
+  }, [busesKey, lineId, variantId]);
 
   return predicted;
 }

@@ -5,8 +5,8 @@ const DEFAULT_SPEED = 7.6;
 const MAX_SPEED = 16;
 const STOP_SPEED = 1.5;
 const MAX_AGE_S = 48;
-const MAX_LEAD_M = 340;
-const EXTRA_LAG_S = 10;
+const MAX_LEAD_M = 295;
+const EXTRA_LAG_S = 8;
 const OFF_PATH_M = 180;
 
 export type PathIndex = {

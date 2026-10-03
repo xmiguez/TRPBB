@@ -95,15 +95,9 @@ export function TripPlanner({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 border-b border-border/70 px-4 py-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight">Planificar</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
-              Elige desde dónde sales y hacia dónde vas.
-            </p>
-          </div>
-          {(origin || destination) && (
+      <div className="shrink-0 space-y-2 border-b border-border/40 px-3 py-2">
+        {(origin || destination) && (
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() => {
@@ -112,16 +106,16 @@ export function TripPlanner({
                 onPickTarget(null);
                 onSelect(null);
               }}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-border/80 px-2 text-xs font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground"
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
             >
-              <X className="size-3.5" />
+              <X className="size-3" />
               Limpiar
             </button>
-          )}
-        </div>
+          </div>
+        )}
         <PlaceField
           label="Desde"
-          placeholder="Paradero, dirección o punto"
+          placeholder="Origen"
           selected={origin}
           picking={pickTarget === "origin"}
           onPick={() => onPickTarget(pickTarget === "origin" ? null : "origin")}
@@ -131,17 +125,17 @@ export function TripPlanner({
           type="button"
           onClick={useMyLocation}
           disabled={locating}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60"
         >
           <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
-          Usar mi ubicación como origen
+          Mi ubicación
         </button>
         {locationError && (
-          <p className="text-xs text-muted-foreground">{locationError}</p>
+          <p className="text-[11px] text-muted-foreground">{locationError}</p>
         )}
         <PlaceField
           label="Hasta"
-          placeholder="Paradero, dirección o punto"
+          placeholder="Destino"
           selected={destination}
           picking={pickTarget === "destination"}
           onPick={() => onPickTarget(pickTarget === "destination" ? null : "destination")}
@@ -151,8 +145,8 @@ export function TripPlanner({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {!origin || !destination ? (
-          <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-            Completa origen y destino para ver recorridos.
+          <p className="px-2 py-8 text-center text-[13px] text-muted-foreground">
+            Origen y destino para ver cómo llegar.
           </p>
         ) : plans.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">
@@ -170,10 +164,10 @@ export function TripPlanner({
                     onSelect(plan, true);
                   }}
                   className={cn(
-                    "w-full rounded-lg border px-3 py-3 text-left transition-colors duration-200",
+                    "w-full rounded-lg px-2.5 py-2.5 text-left transition-colors",
                     selectedId === plan.id
-                      ? "border-border bg-muted/70"
-                      : "border-transparent hover:border-border/80 hover:bg-muted/50"
+                      ? "bg-muted/70"
+                      : "hover:bg-muted/40"
                   )}
                 >
                   <PlanSummary plan={plan} arrival={arrivals.byPlan[plan.id]} />
@@ -381,43 +375,39 @@ function PlaceField({
   const suggestions = [...stops, ...streets];
 
   return (
-    <div className="space-y-1.5">
-      <label className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-        <MapPin className="size-3.5" />
-        {label}
-      </label>
-      <div className="flex gap-2">
-        <Input
-          value={query}
-          placeholder={placeholder}
-          className="h-10"
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOpen(true);
-            if (selected) onSelect(null);
-          }}
-          onFocus={() => setOpen(true)}
-        />
+    <div className="space-y-1">
+      <div className="flex gap-1.5">
+        <div className="relative min-w-0 flex-1">
+          <MapPin className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            placeholder={placeholder}
+            aria-label={label}
+            className="h-8 border-border/50 bg-muted/40 pl-7 text-sm shadow-none"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setOpen(true);
+              if (selected) onSelect(null);
+            }}
+            onFocus={() => setOpen(true)}
+          />
+        </div>
         <button
           type="button"
           onClick={onPick}
           aria-pressed={picking}
+          aria-label={`Marcar ${label.toLowerCase()} en el mapa`}
+          title="En el mapa"
           className={cn(
-            "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors duration-200",
+            "inline-flex size-8 shrink-0 items-center justify-center rounded-md border transition-colors",
             picking
               ? "border-foreground bg-foreground text-background"
-              : "border-border/80 text-muted-foreground hover:text-foreground"
+              : "border-border/50 text-muted-foreground hover:text-foreground"
           )}
         >
           <MousePointer2 className="size-3.5" />
-          En el mapa
         </button>
       </div>
-      {picking && (
-        <p className="text-xs text-muted-foreground">
-          Toca un punto, una dirección buscada o un paradero del mapa.
-        </p>
-      )}
       {open && query.trim().length >= 2 && (
         <ul className="max-h-72 overflow-y-auto rounded-lg border border-border/80 bg-background">
           {suggestions.length === 0 ? (

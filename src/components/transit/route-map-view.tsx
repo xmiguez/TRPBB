@@ -6,15 +6,12 @@ import {
   CircleMarker as LeafletCircleMarker,
   DomEvent,
   layerGroup,
-  svg,
-  type LatLng,
   type LatLngBoundsExpression,
   type LatLngExpression,
   type LeafletMouseEvent,
-  type Map as LeafletMap,
 } from "leaflet";
 import { divIcon } from "leaflet";
-import { Bus, Compass, LocateFixed } from "lucide-react";
+import { Bus, LocateFixed } from "lucide-react";
 import {
   Circle,
   CircleMarker,
@@ -22,15 +19,14 @@ import {
   Marker,
   Polyline,
   Popup,
-  TileLayer,
   Tooltip,
   ZoomControl,
+  TileLayer,
   useMap,
 } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
-import { MAP_STOPS, nearestStop, stopAt, type MapStop } from "@/lib/map-stops";
+import { MAP_STOPS, nearestStop, stopsForService, type MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
 import { StopPanel } from "@/components/transit/stop-panel";
 import { useAllLiveBuses } from "@/lib/use-live-buses";
@@ -45,7 +41,11 @@ import type {
 import { cn } from "@/lib/utils";
 
 const CITY_CENTER: LatLngExpression = [-36.827, -73.05];
-const overlayRenderer = svg({ padding: 1 });
+const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY ?? "";
+const CARTO_ATTR =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+const CARTO_POSITRON = `https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
+const CARTO_DARK_MATTER = `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
 
 type UserLocation = {
   lat: number;
@@ -53,22 +53,20 @@ type UserLocation = {
   accuracy: number;
 };
 
-const STOP_ZOOM = 14;
-
 type RouteMapViewProps = {
   line: BusLine | null;
   variant: RouteVariant | null;
   buses?: LiveBus[];
   tripPaths?: TripMapPath[];
   tripPins?: TripMapPin[];
-  isTransitioning?: boolean;
-  onSelectLine?: (lineId: string, variantId: string) => void;
+  onSelectLine?: (lineId: string, variantId: string, plate?: string) => void;
   onClearLine?: () => void;
   pickTarget?: "origin" | "destination" | null;
   onPickPlace?: (place: TripPlace) => void;
   onHoldPlace?: (place: TripPlace) => void;
   holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
+  focusPlate?: string | null;
   updatedAt?: string | null;
 };
 
@@ -78,7 +76,6 @@ export function RouteMapView({
   buses = [],
   tripPaths = [],
   tripPins = [],
-  isTransitioning = false,
   onSelectLine,
   onClearLine,
   pickTarget = null,
@@ -86,25 +83,48 @@ export function RouteMapView({
   onHoldPlace,
   holdHint = null,
   cameraToken = "city",
-  updatedAt = null,
+  focusPlate = null,
 }: RouteMapViewProps) {
   const darkMap = useDarkMap();
   const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
   const [showAllBuses, setShowAllBuses] = useState(false);
   const fleet = useAllLiveBuses(showAllBuses);
   const fleetMode = showAllBuses && (fleet.status === "live" || fleet.buses.length > 0);
-  const mapBuses = fleetMode ? fleet.buses : buses;
+  const mapBuses = useMemo(() => {
+    if (fleetMode) return fleet.buses;
+    if (!focusPlate) return buses;
+    const fromLive = buses.filter((bus) => bus.plate === focusPlate);
+    if (fromLive.length > 0) return fromLive;
+    return fleet.buses.filter((bus) => bus.plate === focusPlate);
+  }, [buses, fleet.buses, fleetMode, focusPlate]);
   const predictedBuses = usePredictedBuses(mapBuses, line, variant);
-  const mapUpdatedAt = fleetMode ? fleet.updatedAt : updatedAt;
+  const focusedBus = focusPlate
+    ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)
+    : null;
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [focusToken, setFocusToken] = useState(0);
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
-  const [showStops, setShowStops] = useState(false);
-  const [compassHost, setCompassHost] = useState<HTMLDivElement | null>(null);
   const skipMapClear = useRef(false);
   const ignoreNextClick = useRef(false);
+
+  useEffect(() => {
+    if (focusPlate) setShowAllBuses(false);
+  }, [focusPlate]);
+
+  const openBusRoute = useCallback(
+    (bus: LiveBus) => {
+      const lineId = bus.lineId ?? line?.id;
+      const variantId =
+        bus.code && bus.direction ? `${bus.code}-${bus.direction}` : variant?.id;
+      if (!lineId || !variantId) return;
+      setShowAllBuses(false);
+      onSelectLine?.(lineId, variantId, bus.plate);
+    },
+    [line?.id, onSelectLine, variant?.id]
+  );
+
   const chooseStop = useCallback((stop: MapStop) => {
     if (ignoreNextClick.current) {
       ignoreNextClick.current = false;
@@ -218,12 +238,24 @@ export function RouteMapView({
     );
   };
 
+  const mapHint = pickTarget
+    ? `Toca el mapa para marcar ${pickTarget === "origin" ? "el origen" : "el destino"}`
+    : holdHint
+      ? `Mantén pulsado para marcar ${holdHint === "origin" ? "el origen" : "el destino"}`
+      : null;
+  const mapStatus = fleetMode
+    ? mapBuses.length > 0
+      ? `${mapBuses.length} micros`
+      : "Todas las micros"
+    : focusPlate
+      ? focusPlate
+      : line && variant
+        ? `${line.code} · ${variant.id.endsWith("-R") ? "Vuelta" : "Ida"}`
+        : null;
+
   return (
     <div
-      className={cn(
-        "relative h-full w-full overflow-hidden bg-[#e8e9eb] dark:bg-[#0b0d10]",
-        isTransitioning && "opacity-70"
-      )}
+      className="relative h-full w-full overflow-hidden bg-[#f2f2ea] dark:bg-[#242424]"
     >
       <MapContainer
         center={CITY_CENTER}
@@ -231,32 +263,30 @@ export function RouteMapView({
         className="h-full w-full"
         style={{ height: "100%", width: "100%" }}
         zoomControl={false}
-        scrollWheelZoom
+        scrollWheelZoom={false}
         zoomSnap={0}
         zoomDelta={0.5}
-        rotate
-        touchRotate
-        shiftKeyRotate
-        rotateControl={false}
-        compassBearing={false}
-        fadeAnimation={false}
-        renderer={overlayRenderer}
       >
+        <SmoothWheelZoom />
         <ZoomControl position="bottomright" />
-        <SmoothDesktopZoom />
-        <MapCompass host={compassHost} />
+        <MapCredit />
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-          updateWhenZooming={false}
-          keepBuffer={6}
+          key={darkMap ? "carto-dark" : "carto-positron"}
+          attribution={CARTO_ATTR}
+          url={darkMap ? CARTO_DARK_MATTER : CARTO_POSITRON}
+          maxZoom={20}
+          keepBuffer={4}
         />
-        <MapFrame positions={tripFit.length ? tripFit : positions} cameraToken={cameraToken} />
+        <MapFrame
+          positions={tripFit.length ? tripFit : positions}
+          cameraToken={cameraToken}
+          skipFit={Boolean(focusPlate)}
+        />
         <MapCursor picking={Boolean(pickTarget)} />
-        <MapZoom onStopsVisible={setShowStops} />
         <MapBackgroundClick onClick={handleMapClick} />
         <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
         <FocusUser location={userLocation} token={focusToken} />
+        <FocusBus plate={focusPlate} bus={focusedBus} />
         {userLocation && (
           <>
             <Circle
@@ -307,10 +337,9 @@ export function RouteMapView({
         <StopLayer
           variant={variant}
           color={color}
-          selectedCode={line?.code ?? null}
           selectedStopId={selectedStop?.id ?? null}
-          showAll={showStops}
           onSelect={chooseStop}
+          dark={darkMap}
         />
         {predictedBuses.map((bus) => (
           <Marker
@@ -321,96 +350,41 @@ export function RouteMapView({
                 ? fleetBusIcon(bus)
                 : busMarkerIcon(bus, readableRouteColor(bus.color ?? color, darkMap))
             }
-            rotateWithView={!fleetMode}
             zIndexOffset={900}
           >
             <Popup>
-              {fleetMode && bus.lineId && bus.code ? (
-                <button
-                  type="button"
-                  className="block text-left"
-                  onClick={() => {
-                    if (!bus.lineId || !bus.code) return;
-                    onSelectLine?.(bus.lineId, `${bus.code}-${bus.direction}`);
-                  }}
-                >
-                  <span className="text-sm font-medium">
-                    {bus.code} · {bus.plate}
+              <button
+                type="button"
+                className="block text-left"
+                onClick={() => openBusRoute(bus)}
+              >
+                <span className="text-sm font-medium">
+                  {bus.code ?? line?.code} · {bus.plate}
+                </span>
+                {(bus.operator ?? line?.operator) && (
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {bus.operator ?? line?.operator}
                   </span>
-                  {bus.operator && (
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {bus.operator}
-                    </span>
-                  )}
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    Ver recorrido
-                  </span>
-                </button>
-              ) : (
-                <>
-                  <span className="text-sm font-medium">
-                    {bus.code ?? line?.code} · {bus.plate}
-                  </span>
-                  {(bus.operator ?? line?.operator) && (
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {bus.operator ?? line?.operator}
-                    </span>
-                  )}
-                </>
-              )}
+                )}
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  {focusPlate === bus.plate ? "Siguiendo esta micro" : "Ver recorrido"}
+                </span>
+              </button>
             </Popup>
           </Marker>
         ))}
       </MapContainer>
 
-      <div className="pointer-events-none absolute right-3 top-3 z-[500] rounded-md border border-border/70 bg-background/90 px-2.5 py-1.5 text-[11px] font-medium tracking-wide text-muted-foreground shadow-sm backdrop-blur-sm">
-        {fleetMode ? (
-          <span className="text-foreground">
-            Todas las micros
-            {mapBuses.length > 0 && (
-              <span className="text-muted-foreground">
-                <span className="mx-1.5 text-border">|</span>
-                {mapBuses.length} {mapBuses.length === 1 ? "micro" : "micros"}
-              </span>
-            )}
-          </span>
-        ) : line && variant ? (
-          <span className="text-foreground">
-            {line.code}
-            <span className="mx-1.5 text-border">|</span>
-            {line.operator}
-            <span className="mx-1.5 text-border">|</span>
-            {variant.code}
-            {mapBuses.length > 0 && (
-              <span className="text-muted-foreground">
-                <span className="mx-1.5 text-border">|</span>
-                {mapBuses.length} {mapBuses.length === 1 ? "micro" : "micros"}
-              </span>
-            )}
-          </span>
-        ) : (
-          "Gran Concepción"
-        )}
-        {pickTarget && (
-          <span className="mt-1 block font-normal text-foreground">
-            Toca el mapa para marcar {pickTarget === "origin" ? "el origen" : "el destino"}
-          </span>
-        )}
-        {!pickTarget && holdHint && (
-          <span className="mt-1 block font-normal text-foreground">
-            Mantén pulsado el mapa para marcar {holdHint === "origin" ? "el origen" : "el destino"}
-          </span>
-        )}
-        {mapUpdatedAt && (
-          <span className="mt-1 block font-normal tabular-nums">
-            {new Date(mapUpdatedAt).toLocaleTimeString("es-CL", {
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            })}
-          </span>
-        )}
-      </div>
+      {(mapHint || mapStatus) && !selectedStop && (
+        <div className="pointer-events-none absolute right-3 top-3 z-[500] rounded-full border border-border/40 bg-background/70 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-xl">
+          {mapStatus && <span className="text-foreground">{mapStatus}</span>}
+          {mapHint && (
+            <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
+              {mapHint}
+            </span>
+          )}
+        </div>
+      )}
       {selectedStop && (
         <StopPanel
           stop={selectedStop}
@@ -419,7 +393,7 @@ export function RouteMapView({
         />
       )}
 
-      <div className="absolute right-3 bottom-24 z-[500] flex max-w-[16rem] flex-col items-end gap-2">
+      <div className="absolute right-3 bottom-20 z-[500] flex max-w-[16rem] flex-col items-end gap-1.5">
         {locationError && (
           <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
             {locationError}
@@ -438,8 +412,8 @@ export function RouteMapView({
           aria-pressed={showAllBuses}
           onClick={() => setShowAllBuses((open) => !open)}
           className={cn(
-            "size-9 rounded-md border-border/80 shadow-sm",
-            !showAllBuses && "bg-background/95"
+            "size-8 rounded-full border-border/40 shadow-none backdrop-blur-xl",
+            !showAllBuses && "bg-background/70"
           )}
         >
           <Bus
@@ -449,7 +423,6 @@ export function RouteMapView({
             )}
           />
         </Button>
-        <div ref={setCompassHost} />
         <Button
           type="button"
           variant="outline"
@@ -457,7 +430,7 @@ export function RouteMapView({
           aria-label="Mostrar mi ubicación"
           disabled={locating}
           onClick={showMyLocation}
-          className="size-9 rounded-md border-border/80 bg-background/95 shadow-sm"
+          className="size-8 rounded-full border-border/40 bg-background/70 shadow-none backdrop-blur-xl"
         >
           <LocateFixed className={cn("size-4", locating && "animate-pulse")} />
         </Button>
@@ -546,199 +519,6 @@ function RouteLine({
 
 const MemoRouteLine = memo(RouteLine);
 
-function MapCompass({ host }: { host: HTMLDivElement | null }) {
-  const map = useMap();
-  const [bearing, setBearing] = useState(0);
-  const dragged = useRef(false);
-
-  useEffect(() => {
-    if (typeof map.getBearing !== "function") return;
-    const publish = () => setBearing(map.getBearing());
-    publish();
-    map.on("rotate", publish);
-    return () => {
-      map.off("rotate", publish);
-    };
-  }, [map]);
-
-  if (!host || typeof map.setBearing !== "function") return null;
-
-  const rotated = Math.abs(bearing) > 1;
-
-  return createPortal(
-    <Button
-      type="button"
-      variant={rotated ? "default" : "outline"}
-      size="icon"
-      aria-label="Orientar el mapa al norte"
-      title="Gira con dos dedos o Mayús + rueda. Arrastra o haz clic para el norte."
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        dragged.current = false;
-        const originX = event.clientX;
-        const startBearing = map.getBearing();
-        const move = (next: PointerEvent) => {
-          const delta = next.clientX - originX;
-          if (Math.abs(delta) < 4 && !dragged.current) return;
-          dragged.current = true;
-          map.setBearing(startBearing + delta);
-        };
-        const stop = () => {
-          window.removeEventListener("pointermove", move);
-          window.removeEventListener("pointerup", stop);
-        };
-        window.addEventListener("pointermove", move);
-        window.addEventListener("pointerup", stop);
-      }}
-      onClick={() => {
-        if (dragged.current) return;
-        map.setBearing(0);
-      }}
-      className={cn(
-        "size-9 rounded-md border-border/80 shadow-sm",
-        !rotated && "bg-background/95"
-      )}
-    >
-      <Compass
-        className="size-4 origin-center"
-        style={{ transform: `rotate(${-bearing}deg)` }}
-      />
-    </Button>,
-    host
-  );
-}
-
-type WheelZoomMap = LeafletMap & {
-  _zooming?: boolean;
-  _stop: () => void;
-  _move: (
-    center: LatLng,
-    zoom: number,
-    data?: { pinch?: boolean; round?: boolean }
-  ) => WheelZoomMap;
-  _moveStart: (zoomChanged: boolean, noMoveStart?: boolean) => WheelZoomMap;
-  _moveEnd: (zoomChanged: boolean) => WheelZoomMap;
-  _limitZoom: (zoom: number) => number;
-};
-
-const WHEEL_PX_PER_LEVEL = 70;
-const WHEEL_LERP = 0.38;
-const WHEEL_IDLE_MS = 80;
-
-function SmoothDesktopZoom() {
-  const map = useMap() as WheelZoomMap;
-
-  useEffect(() => {
-    const container = map.getContainer();
-    let targetZoom = map.getZoom();
-    let anchor: LatLng | null = null;
-    let raf = 0;
-    let idle = 0;
-    let active = false;
-
-    const around = (zoom: number) => {
-      const currentZoom = map.getZoom();
-      const currentCenter = map.getCenter();
-      if (!anchor) return currentCenter;
-      return map.unproject(
-        map
-          .project(anchor, zoom)
-          .subtract(map.project(anchor, currentZoom))
-          .add(map.project(currentCenter, currentZoom)),
-        zoom
-      );
-    };
-
-    const apply = (zoom: number, pinch: boolean) => {
-      const nextZoom = map._limitZoom(zoom);
-      const center = around(nextZoom);
-      map._move(center, nextZoom, pinch ? { pinch: true, round: false } : undefined);
-    };
-
-    const tick = () => {
-      raf = 0;
-      const current = map.getZoom();
-      const gap = targetZoom - current;
-      if (Math.abs(gap) < 0.004) {
-        apply(targetZoom, true);
-        return;
-      }
-      apply(current + gap * WHEEL_LERP, true);
-      raf = window.requestAnimationFrame(tick);
-    };
-
-    const finish = () => {
-      if (raf) window.cancelAnimationFrame(raf);
-      raf = 0;
-      if (!active) return;
-      apply(targetZoom, true);
-      map._zooming = false;
-      map.fire("zoom");
-      map._moveEnd(true);
-      active = false;
-      anchor = null;
-    };
-
-    const onWheel = (event: WheelEvent) => {
-      if (event.shiftKey) return;
-      DomEvent.stop(event);
-
-      const delta = DomEvent.getWheelDelta(event);
-      if (!delta) return;
-
-      anchor = map.mouseEventToLatLng(event);
-      if (!active) {
-        active = true;
-        map._stop();
-        map._zooming = true;
-        targetZoom = map.getZoom();
-        map._moveStart(true, false);
-      }
-
-      targetZoom = map._limitZoom(targetZoom + delta / WHEEL_PX_PER_LEVEL);
-
-      if (!raf) raf = window.requestAnimationFrame(tick);
-      window.clearTimeout(idle);
-      idle = window.setTimeout(finish, WHEEL_IDLE_MS);
-    };
-
-    container.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    return () => {
-      container.removeEventListener("wheel", onWheel, { capture: true });
-      window.clearTimeout(idle);
-      if (raf) window.cancelAnimationFrame(raf);
-      if (active) {
-        map._zooming = false;
-        active = false;
-      }
-    };
-  }, [map]);
-
-  return null;
-}
-
-function MapZoom({ onStopsVisible }: { onStopsVisible: (visible: boolean) => void }) {
-  const map = useMap();
-  const visible = useRef(false);
-
-  useEffect(() => {
-    const publish = () => {
-      const zoom = map.getZoom();
-      const next = visible.current ? zoom >= STOP_ZOOM - 0.4 : zoom >= STOP_ZOOM;
-      if (next === visible.current) return;
-      visible.current = next;
-      onStopsVisible(next);
-    };
-    publish();
-    map.on("zoomend", publish);
-    return () => {
-      map.off("zoomend", publish);
-    };
-  }, [map, onStopsVisible]);
-
-  return null;
-}
-
 function MapHold({
   enabled,
   onHold,
@@ -806,7 +586,6 @@ function MapHold({
     container.addEventListener("pointercancel", up);
     container.addEventListener("contextmenu", blockMenu);
     map.on("contextmenu", contextMenu);
-    map.on("rotate", clear);
     return () => {
       clear();
       container.removeEventListener("pointerdown", down);
@@ -815,7 +594,6 @@ function MapHold({
       container.removeEventListener("pointercancel", up);
       container.removeEventListener("contextmenu", blockMenu);
       map.off("contextmenu", contextMenu);
-      map.off("rotate", clear);
     };
   }, [enabled, map]);
 
@@ -835,6 +613,16 @@ function MapBackgroundClick({ onClick }: { onClick: (event: LeafletMouseEvent) =
   return null;
 }
 
+function MapCredit() {
+  const map = useMap();
+
+  useEffect(() => {
+    map.attributionControl?.setPrefix(false);
+  }, [map]);
+
+  return null;
+}
+
 function MapCursor({ picking }: { picking: boolean }) {
   const map = useMap();
 
@@ -848,80 +636,113 @@ function MapCursor({ picking }: { picking: boolean }) {
   return null;
 }
 
+const CONTEXT_ZOOM = 14;
+
 function StopLayer({
   variant,
   color,
-  selectedCode,
   selectedStopId,
-  showAll,
   onSelect,
+  dark,
 }: {
   variant: RouteVariant | null;
   color: string;
-  selectedCode: string | null;
   selectedStopId: string | null;
-  showAll: boolean;
   onSelect: (stop: MapStop) => void;
+  dark: boolean;
 }) {
   const map = useMap();
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
-  const selectedCodeRef = useRef(selectedCode);
-  selectedCodeRef.current = selectedCode;
   const selectedStopIdRef = useRef(selectedStopId);
   selectedStopIdRef.current = selectedStopId;
   const colorRef = useRef(color);
   colorRef.current = color;
   const variantRef = useRef(variant);
   variantRef.current = variant;
-  const showAllRef = useRef(showAll);
-  showAllRef.current = showAll;
+  const darkRef = useRef(dark);
+  darkRef.current = dark;
   const syncRef = useRef(() => {});
 
   useEffect(() => {
     const group = layerGroup().addTo(map);
     const markers = new Map<string, { stop: MapStop; marker: LeafletCircleMarker }>();
 
-    const styleFor = (stop: MapStop, endpoint: boolean) => {
-      const active = stop.lines.find((item) => item.code === selectedCodeRef.current);
-      const chosen = stop.id === selectedStopIdRef.current;
-      const tint = active?.color ?? (showAllRef.current ? "#334155" : colorRef.current);
+    const styleFor = (kind: "context" | "route" | "endpoint", chosen: boolean) => {
+      const zoom = map.getZoom();
+      const close = zoom >= 16;
+      const tint = colorRef.current;
+      if (chosen) {
+        return {
+          radius: close ? 6 : 5,
+          color: darkRef.current ? "#fafafa" : "#ffffff",
+          weight: 2,
+          fillColor: tint,
+          fillOpacity: 1,
+          bubblingMouseEvents: false as const,
+        };
+      }
+      if (kind === "endpoint") {
+        return {
+          radius: close ? 4.5 : 3.5,
+          color: darkRef.current ? "#171717" : "#ffffff",
+          weight: 1,
+          fillColor: tint,
+          fillOpacity: 0.95,
+          bubblingMouseEvents: false as const,
+        };
+      }
+      if (kind === "route") {
+        return {
+          radius: close ? 3 : 2.25,
+          weight: 0,
+          color: tint,
+          fillColor: tint,
+          fillOpacity: 0.8,
+          bubblingMouseEvents: false as const,
+        };
+      }
+      const ink = darkRef.current ? "#d4d4d4" : "#525252";
       return {
-        radius: chosen || endpoint ? 8 : 5,
-        color: tint,
-        weight: chosen ? 3 : 2,
-        fillColor: chosen || endpoint || active ? tint : "#ffffff",
-        fillOpacity: 1,
+        radius: close ? 2.25 : 1.75,
+        weight: 0,
+        color: ink,
+        fillColor: ink,
+        fillOpacity: darkRef.current ? 0.38 : 0.42,
         bubblingMouseEvents: false as const,
       };
     };
 
     const sync = () => {
-      const wanted = new Map<string, { stop: MapStop; endpoint: boolean }>();
-      if (showAllRef.current) {
-        const bounds = map.getBounds().pad(0.5);
-        for (const stop of MAP_STOPS) {
-          if (!bounds.contains([stop.lat, stop.lng])) continue;
-          wanted.set(stop.id, { stop, endpoint: false });
-        }
-      } else {
-        const landmarks = variantRef.current?.landmarks ?? [];
-        landmarks.forEach((landmark, index) => {
-          const match = stopAt(landmark.coordinates.lat, landmark.coordinates.lng);
-          const stop =
-            match ??
-            ({
-              id: landmark.id,
-              name: landmark.name,
-              lat: landmark.coordinates.lat,
-              lng: landmark.coordinates.lng,
-              lines: [],
-            } satisfies MapStop);
+      const zoom = map.getZoom();
+      const bounds = map.getBounds().pad(0.12);
+      const wanted = new Map<
+        string,
+        { stop: MapStop; kind: "context" | "route" | "endpoint" }
+      >();
+
+      const routeStops = variantRef.current
+        ? stopsForService(variantRef.current.id)
+        : [];
+      if (routeStops.length > 0) {
+        routeStops.forEach((stop, index) => {
+          if (!bounds.contains([stop.lat, stop.lng])) return;
           wanted.set(stop.id, {
             stop,
-            endpoint: index === 0 || index === landmarks.length - 1,
+            kind:
+              index === 0 || index === routeStops.length - 1
+                ? "endpoint"
+                : "route",
           });
         });
+      }
+
+      if (zoom >= CONTEXT_ZOOM) {
+        for (const stop of MAP_STOPS) {
+          if (wanted.has(stop.id)) continue;
+          if (!bounds.contains([stop.lat, stop.lng])) continue;
+          wanted.set(stop.id, { stop, kind: "context" });
+        }
       }
 
       for (const [id, entry] of markers) {
@@ -931,13 +752,19 @@ function StopLayer({
       }
 
       for (const [id, item] of wanted) {
+        const chosen = id === selectedStopIdRef.current;
+        const style = styleFor(item.kind, chosen);
         const existing = markers.get(id);
         if (existing) {
-          existing.marker.setStyle(styleFor(item.stop, item.endpoint));
+          existing.marker.setStyle(style);
           continue;
         }
-        const marker = circleMarker([item.stop.lat, item.stop.lng], styleFor(item.stop, item.endpoint));
-        marker.bindTooltip(item.stop.name, { direction: "top", offset: [0, -6] });
+        const marker = circleMarker([item.stop.lat, item.stop.lng], style);
+        marker.bindTooltip(item.stop.name, {
+          direction: "top",
+          offset: [0, -4],
+          opacity: 0.92,
+        });
         marker.on("click", (event: LeafletMouseEvent) => {
           DomEvent.stopPropagation(event);
           onSelectRef.current(item.stop);
@@ -949,19 +776,101 @@ function StopLayer({
 
     syncRef.current = sync;
     sync();
-    const onViewIdle = () => syncRef.current();
-    map.on("moveend", onViewIdle);
-    map.on("zoomend", onViewIdle);
+    map.on("moveend", sync);
+    map.on("zoomend", sync);
     return () => {
-      map.off("moveend", onViewIdle);
-      map.off("zoomend", onViewIdle);
+      map.off("moveend", sync);
+      map.off("zoomend", sync);
       group.remove();
     };
   }, [map]);
 
   useEffect(() => {
     syncRef.current();
-  }, [variant, color, selectedCode, selectedStopId, showAll]);
+  }, [variant, color, selectedStopId, dark]);
+
+  return null;
+}
+
+function SmoothWheelZoom() {
+  const map = useMap();
+
+  useEffect(() => {
+    const container = map.getContainer();
+    const view = map as typeof map & {
+      _stop: () => void;
+      _moveStart: (zoomChanged: boolean, noMoveStart: boolean) => void;
+      _move: (center: ReturnType<typeof map.getCenter>, zoom: number) => void;
+      _moveEnd: (zoomChanged: boolean) => void;
+    };
+
+    let wheeling = false;
+    let moved = false;
+    let frame = 0;
+    let timeout = 0;
+    let goalZoom = map.getZoom();
+    let prevZoom = map.getZoom();
+    let prevCenter = map.getCenter();
+    let centerPoint = map.getSize().divideBy(2);
+    let wheelPoint = centerPoint;
+    let wheelLatLng = map.getCenter();
+
+    const update = () => {
+      if (!prevCenter.equals(map.getCenter()) || prevZoom !== map.getZoom()) return;
+
+      const zoom = Math.round((map.getZoom() + (goalZoom - map.getZoom()) * 0.35) * 100) / 100;
+      const delta = wheelPoint.subtract(centerPoint);
+      const center =
+        delta.x === 0 && delta.y === 0
+          ? map.getCenter()
+          : map.unproject(map.project(wheelLatLng, zoom).subtract(delta), zoom);
+
+      if (!moved) {
+        view._moveStart(true, false);
+        moved = true;
+      }
+
+      view._move(center, zoom);
+      prevCenter = map.getCenter();
+      prevZoom = map.getZoom();
+      frame = window.requestAnimationFrame(update);
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      const delta = DomEvent.getWheelDelta(event);
+      if (!delta) return;
+      DomEvent.preventDefault(event);
+
+      if (!wheeling) {
+        wheeling = true;
+        moved = false;
+        view._stop();
+        goalZoom = map.getZoom();
+        prevZoom = map.getZoom();
+        prevCenter = map.getCenter();
+        centerPoint = map.getSize().divideBy(2);
+        frame = window.requestAnimationFrame(update);
+      }
+
+      goalZoom = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), goalZoom + delta / 90));
+      wheelPoint = map.mouseEventToContainerPoint(event);
+      wheelLatLng = map.containerPointToLatLng(wheelPoint);
+
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(() => {
+        wheeling = false;
+        window.cancelAnimationFrame(frame);
+        if (moved) view._moveEnd(true);
+      }, 180);
+    };
+
+    container.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      container.removeEventListener("wheel", onWheel);
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timeout);
+    };
+  }, [map]);
 
   return null;
 }
@@ -979,9 +888,11 @@ function frameSignature(positions: LatLngExpression[]) {
 function MapFrame({
   positions,
   cameraToken,
+  skipFit = false,
 }: {
   positions: LatLngExpression[];
   cameraToken: string;
+  skipFit?: boolean;
 }) {
   const map = useMap();
   const userMoved = useRef(false);
@@ -1004,11 +915,9 @@ function MapFrame({
     };
     map.on("dragstart", mark);
     map.on("zoomstart", mark);
-    map.on("rotate", mark);
     return () => {
       map.off("dragstart", mark);
       map.off("zoomstart", mark);
-      map.off("rotate", mark);
     };
   }, [map]);
 
@@ -1034,13 +943,40 @@ function MapFrame({
   };
 
   useEffect(() => {
+    if (skipFit) {
+      userMoved.current = true;
+      return;
+    }
     userMoved.current = false;
     showPositions(positionsRef.current, true);
-  }, [cameraToken, map]);
+  }, [cameraToken, map, skipFit]);
 
   useEffect(() => {
     showPositions(positions, false);
   }, [map, positions]);
+
+  return null;
+}
+
+function FocusBus({
+  plate,
+  bus,
+}: {
+  plate: string | null;
+  bus: LiveBus | null;
+}) {
+  const map = useMap();
+  const seen = useRef("");
+
+  useEffect(() => {
+    if (!plate) {
+      seen.current = "";
+      return;
+    }
+    if (!bus || bus.plate !== plate || seen.current === plate) return;
+    seen.current = plate;
+    map.flyTo([bus.lat, bus.lng], Math.max(map.getZoom(), 15), { duration: 0.45 });
+  }, [bus, map, plate]);
 
   return null;
 }

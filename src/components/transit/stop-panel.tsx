@@ -20,16 +20,13 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
   const hidden = Math.max(stop.lines.length - LIVE_LIMIT, 0);
 
   return (
-    <section className="pointer-events-auto absolute top-20 right-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-[min(22rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-lg border border-border/80 bg-background/95 shadow-lg backdrop-blur-sm">
-      <header className="flex items-start gap-2 border-b border-border/70 px-3 py-2.5">
+    <section className="pointer-events-auto absolute top-3 right-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-[min(20rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl">
+      <header className="flex items-start gap-2 px-3 py-2">
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
-            Paradero
-          </p>
-          <h2 className="mt-0.5 text-sm font-semibold leading-snug">{stop.name}</h2>
+          <h2 className="text-sm font-medium leading-snug">{stop.name}</h2>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             {stop.lines.length} {stop.lines.length === 1 ? "recorrido" : "recorridos"}
-            {live.status === "loading" ? " · buscando micros…" : ""}
+            {live.status === "loading" ? " · buscando…" : ""}
           </p>
         </div>
         <button

@@ -61,6 +61,22 @@ export const MAP_STOPS: MapStop[] = index.stops.map((stop, stopIndex) => ({
   ),
 }));
 
+const serviceById = new Map(index.services.map((service) => [service.id, service]));
+
+export function stopsForService(serviceId: string) {
+  const service = serviceById.get(serviceId);
+  if (!service) return [];
+  const seen = new Set<number>();
+  const stops: MapStop[] = [];
+  for (const stopIndex of service.stops) {
+    if (seen.has(stopIndex)) continue;
+    seen.add(stopIndex);
+    const stop = MAP_STOPS[stopIndex];
+    if (stop) stops.push(stop);
+  }
+  return stops;
+}
+
 const byCoordinate = new Map(
   MAP_STOPS.map((stop) => [`${stop.lat.toFixed(5)},${stop.lng.toFixed(5)}`, stop])
 );
