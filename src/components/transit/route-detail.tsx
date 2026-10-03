@@ -9,6 +9,7 @@ type RouteDetailProps = {
   onSelectVariant: (variantId: string) => void;
   buses: LiveBus[];
   liveStatus: LiveBusStatus;
+  className?: string;
 };
 
 export function RouteDetail({
@@ -17,6 +18,7 @@ export function RouteDetail({
   onSelectVariant,
   buses,
   liveStatus,
+  className,
 }: RouteDetailProps) {
   const variant =
     line.variants.find((item) => item.id === selectedVariantId) ??
@@ -25,7 +27,12 @@ export function RouteDetail({
   if (!variant) return null;
 
   return (
-    <div className="flex max-h-[42%] min-h-0 shrink-0 flex-col border-t border-border/40">
+    <div
+      className={cn(
+        "flex max-h-[42%] min-h-0 shrink-0 flex-col border-t border-border/40",
+        className
+      )}
+    >
       <div className="shrink-0 space-y-1.5 px-3 pt-2.5 pb-1.5">
         <div className="flex items-start justify-between gap-2">
           <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-tight">

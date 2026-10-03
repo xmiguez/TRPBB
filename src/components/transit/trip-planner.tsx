@@ -146,8 +146,7 @@ export function TripPlanner({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {!origin || !destination ? (
           <p className="px-2 py-8 text-center text-[13px] text-muted-foreground">
-            Origen y destino para ver cómo llegar. En el celular, pulsa Mapa y
-            mueve el pin, o mantén pulsado el mapa.
+            Origen y destino para ver cómo llegar.
           </p>
         ) : plans.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">

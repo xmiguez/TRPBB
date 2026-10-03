@@ -23,7 +23,7 @@ export function RouteSearch({
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
         placeholder="Buscar"
-        className="h-8 border-border/50 bg-muted/40 pr-8 pl-8 text-sm shadow-none"
+        className="h-10 border-border/50 bg-muted/40 pr-8 pl-8 text-sm shadow-none md:h-8"
         aria-label="Buscar línea o paradero"
       />
       {searching && (

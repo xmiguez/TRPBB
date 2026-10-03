@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useMemo, useState, useTransition } from "react";
-import { PanelLeftClose } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { ChevronDown, ChevronUp, PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RouteDetail } from "@/components/transit/route-detail";
 import { RouteList } from "@/components/transit/route-list";
@@ -29,6 +29,12 @@ export function TransitShell() {
   const [, startTransition] = useTransition();
   const [cameraNonce, setCameraNonce] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      setPanelOpen(false);
+    }
+  }, []);
   const handleTripSelect = useCallback((plan: TripPlan | null, focusMap?: boolean) => {
     setTrip(plan);
     if (focusMap) setCameraNonce((nonce) => nonce + 1);
@@ -138,6 +144,7 @@ export function TransitShell() {
 
   const handleQueryChange = (value: string) => {
     setQuery(value);
+    if (value.trim()) setPanelOpen(true);
     if (value.trim()) return;
     startTransition(() => {
       setSelectedLineId(null);
@@ -219,7 +226,7 @@ export function TransitShell() {
         <button
           type="button"
           onClick={() => setPanelOpen(true)}
-          className="absolute top-3 left-3 z-30 flex h-10 items-center rounded-full border border-border/50 bg-background/70 px-4 text-sm font-semibold tracking-tight shadow-sm backdrop-blur-xl transition-colors hover:bg-background/90"
+          className="absolute top-3 left-3 z-30 hidden h-10 items-center rounded-full border border-border/50 bg-background/70 px-4 text-sm font-semibold tracking-tight shadow-sm backdrop-blur-xl transition-colors hover:bg-background/90 md:flex"
           aria-label="Abrir panel"
         >
           TRPBB
@@ -228,19 +235,36 @@ export function TransitShell() {
 
       <aside
         className={cn(
-          "absolute top-3 left-3 bottom-3 z-20 flex w-[min(calc(100%-1.5rem),22rem)] flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/70 shadow-sm backdrop-blur-2xl transition-all duration-200",
+          "z-20 flex flex-col overflow-hidden border-border/50 bg-background/80 shadow-sm backdrop-blur-2xl transition-all duration-200",
+          "max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-3xl max-md:border-t max-md:pb-[env(safe-area-inset-bottom)]",
           panelOpen
-            ? "translate-x-0 opacity-100"
-            : "pointer-events-none -translate-x-[calc(100%+1.5rem)] opacity-0"
+            ? "max-md:h-[min(56dvh,34rem)]"
+            : "max-md:h-[calc(7rem+env(safe-area-inset-bottom))]",
+          "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),22rem)] md:rounded-2xl md:border",
+          panelOpen
+            ? "md:translate-x-0 md:opacity-100"
+            : "md:pointer-events-none md:-translate-x-[calc(100%+1.5rem)] md:opacity-0"
         )}
       >
-        <div className="flex shrink-0 items-center gap-1 px-2.5 pt-2 pb-1.5">
+        <button
+          type="button"
+          className="flex w-full shrink-0 items-center justify-center pt-2 pb-1 md:hidden"
+          aria-label={panelOpen ? "Reducir panel" : "Ampliar panel"}
+          onClick={() => setPanelOpen((open) => !open)}
+        >
+          <span className="h-1 w-10 rounded-full bg-foreground/25" />
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1 px-2.5 pb-1.5 md:pt-2.5">
           <div className="flex min-w-0 flex-1 rounded-md bg-muted/50 p-0.5 text-[13px] font-medium">
             <button
               type="button"
-              onClick={() => setMode("lines")}
+              onClick={() => {
+                setMode("lines");
+                setPanelOpen(true);
+              }}
               className={cn(
-                "flex-1 rounded px-2 py-1 transition-colors",
+                "flex-1 rounded px-2 py-1.5 transition-colors md:py-1",
                 mode === "lines"
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
@@ -250,22 +274,41 @@ export function TransitShell() {
             </button>
             <button
               type="button"
-              onClick={() => setMode("plan")}
+              onClick={() => {
+                setMode("plan");
+                setPanelOpen(true);
+              }}
               className={cn(
-                "flex-1 rounded px-2 py-1 transition-colors",
+                "flex-1 rounded px-2 py-1.5 transition-colors md:py-1",
                 mode === "plan"
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              Planificar
+              <span className="md:hidden">Ir</span>
+              <span className="hidden md:inline">Planificar</span>
             </button>
           </div>
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
+            aria-label={panelOpen ? "Cerrar panel" : "Abrir panel"}
+            className="md:hidden"
+            onClick={() => setPanelOpen((open) => !open)}
+          >
+            {panelOpen ? (
+              <ChevronDown className="size-4" />
+            ) : (
+              <ChevronUp className="size-4" />
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
             aria-label="Cerrar panel"
+            className="hidden md:inline-flex"
             onClick={() => setPanelOpen(false)}
           >
             <PanelLeftClose className="size-4" />
@@ -296,7 +339,7 @@ export function TransitShell() {
           </div>
         ) : (
           <>
-            <div className="shrink-0 px-3 pb-2">
+            <div className={cn("shrink-0 px-3 pb-2", selectedLine && "max-md:hidden")}>
               <RouteSearch
                 resultCount={filteredLines.length}
                 query={query}
@@ -304,7 +347,7 @@ export function TransitShell() {
               />
             </div>
 
-            <div className="min-h-0 flex-1">
+            <div className={cn("min-h-0 flex-1", selectedLine && "max-md:hidden")}>
               <RouteList
                 key={query.trim() ? "search" : "all"}
                 lines={query.trim() ? filteredLines : lines}
@@ -314,19 +357,35 @@ export function TransitShell() {
             </div>
 
             {selectedLine && resolvedVariantId && (
-              <RouteDetail
-                key={`${selectedLine.id}-${resolvedVariantId}`}
-                line={selectedLine}
-                selectedVariantId={resolvedVariantId}
-                onSelectVariant={(variantId) => {
-                  startTransition(() => {
-                    setFocusedPlate(null);
-                    setSelectedVariantId(variantId);
-                  });
-                }}
-                buses={variantBuses}
-                liveStatus={live.status}
-              />
+              <>
+                <button
+                  type="button"
+                  className="shrink-0 px-3 pb-1 text-left text-[12px] text-muted-foreground md:hidden"
+                  onClick={() => {
+                    startTransition(() => {
+                      setSelectedLineId(null);
+                      setSelectedVariantId(null);
+                      setFocusedPlate(null);
+                    });
+                  }}
+                >
+                  Todas las líneas
+                </button>
+                <RouteDetail
+                  key={`${selectedLine.id}-${resolvedVariantId}`}
+                  line={selectedLine}
+                  selectedVariantId={resolvedVariantId}
+                  onSelectVariant={(variantId) => {
+                    startTransition(() => {
+                      setFocusedPlate(null);
+                      setSelectedVariantId(variantId);
+                    });
+                  }}
+                  buses={variantBuses}
+                  liveStatus={live.status}
+                  className="max-md:max-h-none max-md:flex-1 max-md:border-t-0"
+                />
+              </>
             )}
           </>
         )}

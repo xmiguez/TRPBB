@@ -20,7 +20,7 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
   const hidden = Math.max(stop.lines.length - LIVE_LIMIT, 0);
 
   return (
-    <section className="pointer-events-auto absolute top-3 right-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-[min(20rem,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl">
+    <section className="pointer-events-auto absolute inset-x-3 top-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl md:top-3 md:right-3 md:left-auto md:w-[min(20rem,calc(100%-1.5rem))] max-md:top-auto max-md:bottom-[calc(7.5rem+env(safe-area-inset-bottom))] max-md:max-h-[40dvh]">
       <header className="flex items-start gap-2 px-3 py-2">
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-medium leading-snug">{stop.name}</h2>

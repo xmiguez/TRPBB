@@ -377,7 +377,7 @@ export function RouteMapView({
               />
             </div>
           )}
-          <div className="absolute inset-x-3 bottom-14 z-[550] flex flex-col items-stretch gap-2 sm:inset-x-auto sm:right-3 sm:bottom-3 sm:w-[18rem]">
+          <div className="absolute inset-x-3 bottom-[calc(7.75rem+env(safe-area-inset-bottom))] z-[550] flex flex-col items-stretch gap-2 md:inset-x-auto md:right-3 md:bottom-3 md:w-[18rem]">
             <div className="rounded-2xl border border-border/50 bg-background/90 px-3 py-3 shadow-sm backdrop-blur-xl">
               <p className="text-sm font-medium">
                 {pickTarget === "origin" ? "Origen" : "Destino"}
@@ -432,7 +432,7 @@ export function RouteMapView({
         />
       )}
 
-      <div className="absolute right-3 bottom-3 z-[500] flex max-w-[16rem] flex-col items-end gap-1.5">
+      <div className="absolute right-3 bottom-[calc(7.5rem+env(safe-area-inset-bottom))] z-[500] flex max-w-[16rem] flex-col items-end gap-1.5 md:bottom-3">
         {locationError && (
           <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
             {locationError}
