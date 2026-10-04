@@ -21,25 +21,26 @@ export function UserLocationLayer({ location }: { location: UserLocation | null 
   const apply = useCallback(
     (next: UserLocation) => {
       const latlng: [number, number] = [next.lat, next.lng];
-      const radius = Math.max(next.accuracy, 20);
+      const radius = Math.min(Math.max(next.accuracy, 12), 300);
       if (!accuracyRef.current || !dotRef.current) {
         accuracyRef.current = circle(latlng, {
           radius,
           color: "#2563eb",
-          weight: 1,
+          weight: 0.75,
+          opacity: 0.5,
           fillColor: "#2563eb",
-          fillOpacity: 0.12,
+          fillOpacity: 0.08,
           interactive: false,
         }).addTo(map);
         dotRef.current = circleMarker(latlng, {
-          radius: 8,
+          radius: 5.5,
           color: "#ffffff",
-          weight: 3,
+          weight: 2,
           fillColor: "#2563eb",
           fillOpacity: 1,
           bubblingMouseEvents: false,
         }).addTo(map);
-        dotRef.current.bindTooltip("Tu ubicación", { direction: "top", offset: [0, -8] });
+        dotRef.current.bindTooltip("Tu ubicación", { direction: "top", offset: [0, -6] });
         return;
       }
       accuracyRef.current.setLatLng(latlng);

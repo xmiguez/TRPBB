@@ -61,6 +61,12 @@ export const MAP_STOPS: MapStop[] = index.stops.map((stop, stopIndex) => ({
   ),
 }));
 
+const stopById = new Map(MAP_STOPS.map((stop) => [stop.id, stop]));
+
+export function findStop(stopId: string) {
+  return stopById.get(stopId);
+}
+
 const serviceById = new Map(index.services.map((service) => [service.id, service]));
 
 const stopIndexById = new Map(index.stops.map((stop, stopIndex) => [stop[0], stopIndex]));
@@ -109,6 +115,19 @@ function metersBetween(lat1: number, lng1: number, lat2: number, lng2: number) {
       Math.cos((lat2 * Math.PI) / 180) *
       Math.sin(dLng / 2) ** 2;
   return 2 * earth * Math.asin(Math.sqrt(h));
+}
+
+export type NearbyStop = { stop: MapStop; meters: number };
+
+/** Stops with at least one service around a point, closest first. */
+export function nearbyStops(lat: number, lng: number, limit = 6, maxMeters = 600): NearbyStop[] {
+  const found: NearbyStop[] = [];
+  for (const stop of MAP_STOPS) {
+    if (stop.lines.length === 0) continue;
+    const meters = metersBetween(lat, lng, stop.lat, stop.lng);
+    if (meters <= maxMeters) found.push({ stop, meters: Math.round(meters) });
+  }
+  return found.sort((a, b) => a.meters - b.meters).slice(0, limit);
 }
 
 export function nearestStop(lat: number, lng: number, maxMeters = 80) {

@@ -1,12 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, BellRing, X } from "lucide-react";
+import { Bell, BellRing, Flag, X } from "lucide-react";
+import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import type { MapStop, StopLine } from "@/lib/map-stops";
 import { alertsSupported, ensureAlertPermission, showArrivalAlert } from "@/lib/arrival-alerts";
+import {
+  activeWatchesAt,
+  cancelArrivalWatch,
+  createArrivalWatch,
+  pushSupported,
+  subscribeDevice,
+} from "@/lib/push";
+import { track } from "@/lib/track";
+import { serviceStatusOf } from "@/lib/service-hours";
 import { arrivalsAtStop, formatEta } from "@/lib/stop-eta";
 import type { LiveBus, LiveBusStatus } from "@/lib/types";
 import { useLatest } from "@/lib/use-latest";
+import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +37,22 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
   const hidden = Math.max(stop.lines.length - LIVE_LIMIT, 0);
   const [watched, setWatched] = useState<ReadonlySet<string>>(() => new Set());
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
+  const [reporting, setReporting] = useState(false);
+  const [serverWatches, setServerWatches] = useState<Record<string, string>>({});
+  const remoteAlerts = pushSupported();
+
+  useEffect(() => {
+    if (!remoteAlerts) return;
+    let cancelled = false;
+    void activeWatchesAt(stop.id).then((found) => {
+      if (!cancelled) setServerWatches(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [remoteAlerts, stop.id]);
   const now = useNow(5_000);
+  const profiles = useSpeedProfiles(lines.map((line) => line.serviceId));
 
   const handleData = useCallback(
     (data: Record<string, LiveBus[]>) => {
@@ -34,7 +60,7 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
       const fired: string[] = [];
       for (const line of lines) {
         if (!watched.has(line.serviceId)) continue;
-        const first = arrivalsAtStop(line, stop, data[line.serviceId] ?? [])[0];
+        const first = arrivalsAtStop(line, stop, data[line.serviceId] ?? [], Date.now(), profiles[line.serviceId])[0];
         if (!first || first.seconds > ALERT_WITHIN_S) continue;
         fired.push(line.serviceId);
         void showArrivalAlert(
@@ -46,11 +72,40 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
         setWatched((current) => new Set([...current].filter((id) => !fired.includes(id))));
       }
     },
-    [lines, stop, watched]
+    [lines, profiles, stop, watched]
   );
   const live = useStopBuses(lines, handleData);
 
+  const toggleRemoteWatch = async (serviceId: string) => {
+    const existing = serverWatches[serviceId];
+    if (existing) {
+      setServerWatches((current) => {
+        const rest = { ...current };
+        delete rest[serviceId];
+        return rest;
+      });
+      await cancelArrivalWatch(existing);
+      return true;
+    }
+    if (!(await ensureAlertPermission())) {
+      setAlertNotice("Activa las notificaciones del navegador para recibir avisos.");
+      return true;
+    }
+    try {
+      if (!(await subscribeDevice())) return false;
+      const id = await createArrivalWatch(serviceId, stop.id);
+      if (!id) return false;
+      setServerWatches((current) => ({ ...current, [serviceId]: id }));
+      track("arrival_alert_set", { line: serviceId.split("-")[0], remote: true });
+      setAlertNotice("Te avisaremos cuando falten unos 3 min, aunque cierres la app.");
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const toggleWatch = async (serviceId: string) => {
+    if (remoteAlerts && (await toggleRemoteWatch(serviceId))) return;
     if (watched.has(serviceId)) {
       setWatched((current) => new Set([...current].filter((id) => id !== serviceId)));
       return;
@@ -59,6 +114,7 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
       setAlertNotice("Activa las notificaciones del navegador para recibir avisos.");
       return;
     }
+    track("arrival_alert_set", { line: serviceId.split("-")[0] });
     setAlertNotice("Te avisaremos cuando falten unos 3 min. Mantén esta página abierta.");
     setWatched((current) => new Set(current).add(serviceId));
   };
@@ -73,6 +129,17 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
             {live.status === "loading" ? " · buscando…" : ""}
           </p>
         </div>
+        {reportsAvailable() && (
+          <button
+            type="button"
+            onClick={() => setReporting((open) => !open)}
+            aria-label="Reportar un problema del paradero"
+            aria-pressed={reporting}
+            className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
+          >
+            <Flag className="size-4" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onClose}
@@ -82,6 +149,15 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
           <X className="size-4" />
         </button>
       </header>
+      {reporting && (
+        <ReportForm
+          key={stop.id}
+          kinds={["stop_wrong", "bus_missing", "other"]}
+          context={{ stopId: stop.id, lat: stop.lat, lng: stop.lng, subject: `Paradero: ${stop.name}` }}
+          onClose={() => setReporting(false)}
+          className="border-t border-border/40 px-3 py-2"
+        />
+      )}
       <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {stop.lines.length === 0 ? (
           <li className="px-1 py-3 text-sm text-muted-foreground">
@@ -89,9 +165,10 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
           </li>
         ) : (
           stop.lines.map((line) => {
-            const arrivals = arrivalsAtStop(line, stop, live.buses[line.serviceId] ?? [], now);
+            const arrivals = arrivalsAtStop(line, stop, live.buses[line.serviceId] ?? [], now, profiles[line.serviceId]);
             const reporting = (live.buses[line.serviceId] ?? []).length;
-            const isWatched = watched.has(line.serviceId);
+            const isWatched = watched.has(line.serviceId) || Boolean(serverWatches[line.serviceId]);
+            const closed = serviceStatusOf(line.serviceId, new Date(now)).state === "closed";
             return (
               <li key={line.serviceId} className="flex items-start gap-1">
                 <button
@@ -126,7 +203,9 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
                           ? "Buscando micros…"
                           : live.status === "error"
                             ? "Sin posición en vivo"
-                            : reporting > 0
+                            : closed && reporting === 0
+                              ? "Fuera de horario"
+                              : reporting > 0
                               ? "Ninguna micro se acerca"
                               : "Sin micros reportando"}
                       </span>

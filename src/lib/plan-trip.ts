@@ -1,7 +1,8 @@
 import type { Coordinates } from "@/lib/types";
 import plannerIndex from "@/data/planner-index.json";
-import { BUS_LINES } from "@/lib/routes";
-import { buildPathIndex, slicePathBetween, type PathIndex } from "@/lib/predict-bus";
+import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
+import { locateOnPath, slicePathBetween } from "@/lib/predict-bus";
+import { pathIndexForService } from "@/lib/service-paths";
 
 type StopTuple = [string, string, number, number];
 
@@ -64,6 +65,8 @@ export type ApproachingBus = {
 export type PlanTimes = {
   plate: string | null;
   waitSeconds: number | null;
+  /** How long you can wait before leaving to still catch the bus; negative means you would miss it. */
+  leaveInSeconds: number | null;
   destSeconds: number;
 };
 
@@ -147,19 +150,6 @@ function nearby(service: PlannerService, place: TripPlace) {
   return exact.length > 0 ? exact : near;
 }
 
-const shapeIndexByService = new Map<string, PathIndex | null>();
-
-function shapeIndexFor(serviceId: string) {
-  if (shapeIndexByService.size === 0) {
-    for (const line of BUS_LINES) {
-      for (const variant of line.variants) {
-        shapeIndexByService.set(variant.id, buildPathIndex(variant.path));
-      }
-    }
-  }
-  return shapeIndexByService.get(serviceId) ?? null;
-}
-
 function buildLeg(
   service: PlannerService,
   boardSeq: number,
@@ -172,7 +162,7 @@ function buildLeg(
   const stopPath = service.stops
     .slice(boardSeq, alightSeq + 1)
     .map((stopIndex) => stopCoords(stopIndex));
-  const shape = shapeIndexFor(service.id);
+  const shape = pathIndexForService(service.id);
   const path = shape ? slicePathBetween(shape, board, alight) : stopPath;
 
   return {
@@ -199,36 +189,69 @@ function polylineMeters(points: Coordinates[]) {
   return Math.round(total);
 }
 
-function rideSeconds(leg: TripLeg) {
-  return leg.rideMeters / BUS_MPS + Math.max(0, leg.stopCount) * DWELL_S;
+const alongByLeg = new WeakMap<TripLeg, { from: number; to: number } | null>();
+
+function alongRange(leg: TripLeg) {
+  if (alongByLeg.has(leg)) return alongByLeg.get(leg) ?? null;
+  const shape = pathIndexForService(leg.serviceId);
+  let range: { from: number; to: number } | null = null;
+  if (shape) {
+    const start = locateOnPath(shape, leg.board);
+    const end = locateOnPath(shape, leg.alight, start.along - 12);
+    range = { from: start.along, to: end.along };
+  }
+  alongByLeg.set(leg, range);
+  return range;
 }
 
-export function busEtaSeconds(remainingMeters: number, seenAt?: string, now = Date.now()) {
+function rideSeconds(leg: TripLeg, profile?: SpeedProfile) {
+  const dwell = Math.max(0, leg.stopCount) * DWELL_S;
+  const range = profile ? alongRange(leg) : null;
+  if (!profile || !range) return leg.rideMeters / BUS_MPS + dwell;
+  return travelSeconds(profile, range.from, range.to, BUS_MPS) + dwell;
+}
+
+export function busEtaSeconds(
+  remainingMeters: number,
+  seenAt?: string,
+  now = Date.now(),
+  speed = BUS_MPS
+) {
   const seen = seenAt ? Date.parse(seenAt) : Number.NaN;
   const age = Number.isFinite(seen) ? Math.max(0, (now - seen) / 1000) : 0;
-  const lead = BUS_MPS * LEAD_SCALE * Math.min(age, MAX_LEAD_S);
-  return Math.max(0, (remainingMeters - lead) / BUS_MPS);
+  const lead = speed * LEAD_SCALE * Math.min(age, MAX_LEAD_S);
+  return Math.max(0, (remainingMeters - lead) / speed);
 }
 
 export function estimatePlanTimes(
   plan: TripPlan,
   first: ApproachingBus | null,
   second: ApproachingBus | null = null,
-  now = Date.now()
+  now = Date.now(),
+  speeds: Record<string, SpeedProfile> = {}
 ): PlanTimes {
   const walkToBoard = plan.boardWalk / WALK_MPS;
   const walkFromAlight = plan.alightWalk / WALK_MPS;
-  const wait = first ? busEtaSeconds(first.meters, first.seenAt, now) : null;
+  const firstProfile = speeds[plan.legs[0].serviceId];
+  const wait = first
+    ? busEtaSeconds(first.meters, first.seenAt, now, approachSpeed(firstProfile, BUS_MPS))
+    : null;
   const boardAt = Math.max(walkToBoard, wait ?? DEFAULT_HEADWAY_S);
-  let elapsed = boardAt + rideSeconds(plan.legs[0]);
+  let elapsed = boardAt + rideSeconds(plan.legs[0], firstProfile);
   const next = plan.legs[1];
   if (next) {
-    const secondEta = second ? busEtaSeconds(second.meters, second.seenAt, now) : null;
-    elapsed += (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) + rideSeconds(next);
+    const nextProfile = speeds[next.serviceId];
+    const secondEta = second
+      ? busEtaSeconds(second.meters, second.seenAt, now, approachSpeed(nextProfile, BUS_MPS))
+      : null;
+    elapsed +=
+      (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) +
+      rideSeconds(next, nextProfile);
   }
   return {
     plate: first?.plate ?? null,
     waitSeconds: wait,
+    leaveInSeconds: wait == null ? null : wait - walkToBoard,
     destSeconds: elapsed + walkFromAlight,
   };
 }

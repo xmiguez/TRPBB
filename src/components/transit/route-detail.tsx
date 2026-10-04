@@ -1,7 +1,13 @@
 "use client";
 
-import { X } from "lucide-react";
+import { useState } from "react";
+import { Flag, X } from "lucide-react";
+import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
+import { describeStatus, serviceStatus } from "@/lib/service-hours";
 import type { BusLine, LiveBus, LiveBusStatus } from "@/lib/types";
+import { describeHeadway } from "@/lib/learned-speed";
+import { useNow } from "@/lib/use-now";
+import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { cn } from "@/lib/utils";
 
 type RouteDetailProps = {
@@ -27,7 +33,13 @@ export function RouteDetail({
     line.variants.find((item) => item.id === selectedVariantId) ??
     line.variants[0];
 
+  const [reporting, setReporting] = useState(false);
+  const now = useNow(60_000);
+  const profiles = useSpeedProfiles(variant ? [variant.id] : []);
   if (!variant) return null;
+  const headway = describeHeadway(profiles[variant.id]);
+  const status = serviceStatus(variant.schedule, new Date(now));
+  const statusText = describeStatus(status);
 
   return (
     <div
@@ -82,7 +94,42 @@ export function RouteDetail({
             {variant.schedule}
           </p>
         )}
-        <LiveBuses status={liveStatus} buses={buses} />
+        {statusText && (
+          <p
+            className={cn(
+              "text-[11px] font-medium",
+              status.state === "closed" || (status.state === "open" && status.closingSoon)
+                ? "text-amber-700 dark:text-amber-400"
+                : "text-emerald-700 dark:text-emerald-400"
+            )}
+          >
+            {statusText}
+          </p>
+        )}
+        {headway && <p className="text-[11px] text-muted-foreground">{headway}</p>}
+        {reportsAvailable() && !reporting && (
+          <button
+            type="button"
+            onClick={() => setReporting(true)}
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Flag className="size-3" />
+            Reportar un problema
+          </button>
+        )}
+        {reporting && (
+          <ReportForm
+            kinds={["bus_missing", "schedule_wrong", "other"]}
+            context={{ serviceId: variant.id, subject: `Línea ${variant.code}` }}
+            onClose={() => setReporting(false)}
+            className="py-1"
+          />
+        )}
+        <LiveBuses
+          status={liveStatus}
+          buses={buses}
+          closed={status.state === "closed"}
+        />
       </div>
 
       <ol className="min-h-0 flex-1 overflow-y-auto px-3 pb-2.5">
@@ -110,9 +157,11 @@ export function RouteDetail({
 function LiveBuses({
   status,
   buses,
+  closed,
 }: {
   status: LiveBusStatus;
   buses: LiveBus[];
+  closed: boolean;
 }) {
   if (status === "loading") {
     return <p className="text-[11px] text-muted-foreground">Buscando micros…</p>;
@@ -124,7 +173,9 @@ function LiveBuses({
   }
   if (status === "live" && buses.length === 0) {
     return (
-      <p className="text-[11px] text-muted-foreground">Ningún micro reportando.</p>
+      <p className="text-[11px] text-muted-foreground">
+        {closed ? "Sin micros: la línea no está en horario." : "Ningún micro reportando."}
+      </p>
     );
   }
   if (status !== "live") return null;

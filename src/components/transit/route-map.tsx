@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
 import type {
   BusLine,
@@ -41,6 +42,7 @@ type RouteMapProps = {
   cameraToken?: string;
   focusPlate?: string | null;
   liveOffline?: boolean;
+  stopRequest?: { stop: MapStop; nonce: number } | null;
 };
 
 export function RouteMap(props: RouteMapProps) {

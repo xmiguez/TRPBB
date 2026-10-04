@@ -17,6 +17,7 @@ import { pinIcon } from "@/components/transit/map/icons";
 import {
   BindMap,
   BusScale,
+  FlyToStop,
   FocusUser,
   MapBackgroundClick,
   MapCursor,
@@ -27,6 +28,7 @@ import {
 import { MemoRouteLine } from "@/components/transit/map/route-line";
 import { StopLayer } from "@/components/transit/map/stop-layer";
 import type { UserLocation } from "@/components/transit/map/types";
+import { mergeFix } from "@/lib/geolocation";
 import { UserLocationLayer } from "@/components/transit/map/user-location-layer";
 import { Button } from "@/components/ui/button";
 import type { MapStop } from "@/lib/map-stops";
@@ -59,6 +61,8 @@ type RouteMapViewProps = {
   focusPlate?: string | null;
   /** The route query is failing: buses on screen are the last known positions. */
   liveOffline?: boolean;
+  /** Opens a stop's panel and centres the map on it; a new `nonce` repeats the action. */
+  stopRequest?: { stop: MapStop; nonce: number } | null;
 };
 
 export function RouteMapView({
@@ -77,6 +81,7 @@ export function RouteMapView({
   cameraToken = "city",
   focusPlate = null,
   liveOffline = false,
+  stopRequest = null,
 }: RouteMapViewProps) {
   const darkMap = useDarkMap();
   const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
@@ -105,6 +110,11 @@ export function RouteMapView({
   const [focusToken, setFocusToken] = useState(0);
   const userLocationRef = useRef<UserLocation | null>(null);
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
+  const [handledStopRequest, setHandledStopRequest] = useState(0);
+  if (stopRequest && stopRequest.nonce !== handledStopRequest) {
+    setHandledStopRequest(stopRequest.nonce);
+    setSelectedStop(stopRequest.stop);
+  }
   const skipMapClear = useRef(false);
   const ignoreNextClick = useRef(false);
   const mapRef = useRef<LeafletMap | null>(null);
@@ -203,11 +213,15 @@ export function RouteMapView({
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
-        const next = {
+        const next = mergeFix(userLocationRef.current, {
           lat: position.coords.latitude,
           lng: position.coords.longitude,
           accuracy: position.coords.accuracy,
-        };
+        });
+        if (next === userLocationRef.current) {
+          setLocating(false);
+          return;
+        }
         userLocationRef.current = next;
         setUserLocation(next);
         setLocating(false);
@@ -217,7 +231,7 @@ export function RouteMapView({
         setLocationError("No se pudo usar tu ubicación. Revisa el permiso del navegador.");
         stopTracking();
       },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 }
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
     );
 
     return () => {
@@ -285,6 +299,7 @@ export function RouteMapView({
           skipFit={Boolean(focusPlate)}
         />
         <MapCursor picking={Boolean(pickTarget)} />
+        <FlyToStop request={stopRequest} />
         <BindMap mapRef={mapRef} />
         <MapBackgroundClick onClick={handleMapClick} />
         <MapHold enabled={Boolean(onHoldPlace) && !pickTarget} onHold={handleHold} />

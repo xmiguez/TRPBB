@@ -43,4 +43,13 @@ describe("planTrips", () => {
     expect(close.waitSeconds).not.toBeNull();
     expect(close.destSeconds).toBeLessThanOrEqual(blind.destSeconds);
   });
+
+  it("tells how long you can wait before leaving", () => {
+    const [plan] = planTrips(from, to);
+    const walkSeconds = plan.boardWalk / 1.3;
+    const far = estimatePlanTimes(plan, { plate: "ZZZZ99", meters: 3000 });
+    expect(far.leaveInSeconds).toBeCloseTo((far.waitSeconds ?? 0) - walkSeconds, 5);
+    expect(far.leaveInSeconds).toBeGreaterThan(0);
+    expect(estimatePlanTimes(plan, null).leaveInSeconds).toBeNull();
+  });
 });

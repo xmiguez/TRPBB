@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { ChevronDown, ChevronUp, PanelLeftClose } from "lucide-react";
+import { ChevronDown, ChevronUp, MapPin, PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { NearbyStops } from "@/components/transit/nearby-stops";
 import { RouteDetail } from "@/components/transit/route-detail";
 import { RouteList } from "@/components/transit/route-list";
 import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripPlanner } from "@/components/transit/trip-planner";
+import { findStop, type MapStop } from "@/lib/map-stops";
 import type { TripPlace, TripPlan } from "@/lib/plan-trip";
 import { metersBetween } from "@/lib/predict-bus";
 import { BUS_LINES, searchLines } from "@/lib/routes";
@@ -42,6 +44,8 @@ export function TransitShell() {
   const [, startTransition] = useTransition();
   const [cameraNonce, setCameraNonce] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [stopRequest, setStopRequest] = useState<{ stop: MapStop; nonce: number } | null>(null);
   const { inset: keyboardInset, mapRef } = useMobileViewport();
   const urlSynced = useRef(false);
 
@@ -56,6 +60,20 @@ export function TransitShell() {
     setDestination(shared.destination);
     setPanelChoice(true);
     /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
+
+  // A push notification opens the app at `?stop=<id>`: show that stop and clean the URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const stop = findStop(params.get("stop") ?? "");
+    if (!stop) return;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setStopRequest({ stop, nonce: 1 });
+    setPanelChoice(false);
+    /* eslint-enable react-hooks/set-state-in-effect */
+    params.delete("stop");
+    const query = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
   }, []);
 
   useEffect(() => {
@@ -210,6 +228,7 @@ export function TransitShell() {
     startTransition(() => {
       setMode("lines");
       setQuery("");
+      setNearbyOpen(false);
       setSelectedLineId(lineId);
       setSelectedVariantId(variant?.id ?? null);
       setFocusedPlate(plate ?? null);
@@ -287,6 +306,7 @@ export function TransitShell() {
           holdHint={mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
           liveOffline={live.offline}
           focusPlate={focusedPlate}
+          stopRequest={stopRequest}
           cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}`}
         />
       </div>
@@ -421,15 +441,37 @@ export function TransitShell() {
           </div>
         ) : (
           <>
-            <div className="shrink-0 px-3 pb-2">
+            <div className="shrink-0 space-y-1.5 px-3 pb-2">
               <RouteSearch
                 resultCount={filteredLines.length + plateHits.length}
                 query={query}
                 onQueryChange={handleQueryChange}
                 onFocus={() => setPanelOpen(true)}
               />
+              {!nearbyOpen && !searching && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNearbyOpen(true);
+                    setPanelOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <MapPin className="size-3.5" />
+                  Paraderos cerca de mí
+                </button>
+              )}
             </div>
 
+            {nearbyOpen && !searching ? (
+              <NearbyStops
+                onClose={() => setNearbyOpen(false)}
+                onOpenStop={(stop) => {
+                  setStopRequest((current) => ({ stop, nonce: (current?.nonce ?? 0) + 1 }));
+                  if (isMobile) setPanelOpen(false);
+                }}
+              />
+            ) : (
             <div className={cn("min-h-0 flex-1", mobileDetail && "max-md:hidden")}>
               <RouteList
                 key={query.trim() ? "search" : "all"}
@@ -440,6 +482,7 @@ export function TransitShell() {
                 onSelectLine={handleSelectLine}
               />
             </div>
+            )}
 
             {selectedLine && resolvedVariantId && (
               <div

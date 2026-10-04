@@ -25,6 +25,23 @@ export function BindMap({ mapRef }: { mapRef: { current: LeafletMap | null } }) 
   return null;
 }
 
+export function FlyToStop({
+  request,
+}: {
+  request: { stop: { lat: number; lng: number }; nonce: number } | null;
+}) {
+  const map = useMap();
+  const nonce = request?.nonce;
+  const target = useLatest(request?.stop ?? null);
+
+  useEffect(() => {
+    const stop = target.current;
+    if (!nonce || !stop) return;
+    map.flyTo([stop.lat, stop.lng], Math.max(map.getZoom(), 17), { duration: 0.8 });
+  }, [map, nonce, target]);
+  return null;
+}
+
 export function MapHold({
   enabled,
   onHold,

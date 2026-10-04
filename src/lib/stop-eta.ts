@@ -1,6 +1,9 @@
 import { visitsOfStop, type MapStop, type StopLine } from "@/lib/map-stops";
+import { approachSpeed, type SpeedProfile } from "@/lib/learned-speed";
 import { busEtaSeconds, metersUntilBoard } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
+
+const DEFAULT_BUS_MPS = 5.5;
 
 export type StopArrival = {
   plate: string;
@@ -13,11 +16,13 @@ export function arrivalsAtStop(
   line: StopLine,
   stop: MapStop,
   buses: LiveBus[],
-  now = Date.now()
+  now = Date.now(),
+  profile?: SpeedProfile
 ): StopArrival[] {
   const visits = visitsOfStop(line.serviceId, stop.id);
   if (visits.length === 0) return [];
 
+  const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
   const arrivals: StopArrival[] = [];
   for (const bus of buses) {
     let nearest: number | null = null;
@@ -29,7 +34,7 @@ export function arrivalsAtStop(
     arrivals.push({
       plate: bus.plate,
       meters: Math.round(nearest),
-      seconds: Math.round(busEtaSeconds(nearest, bus.seenAt, now)),
+      seconds: Math.round(busEtaSeconds(nearest, bus.seenAt, now, speed)),
     });
   }
   return arrivals.sort((a, b) => a.seconds - b.seconds);

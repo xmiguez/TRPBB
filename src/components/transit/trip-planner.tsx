@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, LocateFixed, MousePointer2, Share2 } from "lucide-react";
+import { ArrowRight, Flag, LocateFixed, MousePointer2, Share2 } from "lucide-react";
+import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
 import {
   estimatePlanTimes,
@@ -22,6 +23,10 @@ import {
   SLOT_LABEL,
   type SavedSlot,
 } from "@/lib/saved";
+import { acquireFix } from "@/lib/geolocation";
+import { track } from "@/lib/track";
+import { loadSpeedProfiles } from "@/lib/use-speed-profiles";
+import { describeStatus, serviceStatusOf, type ServiceStatus } from "@/lib/service-hours";
 import { useLatest } from "@/lib/use-latest";
 import { operatorForLine } from "@/lib/operators";
 import { cn } from "@/lib/utils";
@@ -67,6 +72,9 @@ export function TripPlanner({
   }, [arrivals.byPlan, plans]);
   const ranked = useMemo(() => {
     return [...plans].sort((left, right) => {
+      const leftClosed = planServiceStatus(left).state === "closed";
+      const rightClosed = planServiceStatus(right).state === "closed";
+      if (leftClosed !== rightClosed) return leftClosed ? 1 : -1;
       const leftTime = timings[left.id]?.destSeconds;
       const rightTime = timings[right.id]?.destSeconds;
       if (leftTime == null && rightTime == null) return 0;
@@ -75,6 +83,7 @@ export function TripPlanner({
       return leftTime - rightTime;
     });
   }, [plans, timings]);
+  const plannedFor = useRef("");
   const followNearest = useRef(true);
   const searchKey = `${origin?.id ?? ""}|${destination?.id ?? ""}`;
 
@@ -83,12 +92,19 @@ export function TripPlanner({
   }, [searchKey]);
 
   useEffect(() => {
+    if (!origin || !destination || plannedFor.current === searchKey) return;
+    plannedFor.current = searchKey;
+    track("trip_planned", { options: plans.length, transfers: plans.some((plan) => plan.legs.length > 1) });
+  }, [destination, origin, plans, searchKey]);
+
+  useEffect(() => {
     if (!followNearest.current) return;
     onSelect(ranked[0] ?? null);
     if (arrivals.ready) followNearest.current = false;
   }, [arrivals.ready, onSelect, ranked]);
 
   const shareTrip = async () => {
+    track("trip_shared");
     const url = window.location.href;
     try {
       if (navigator.share) {
@@ -110,22 +126,17 @@ export function TripPlanner({
     }
     setLocating(true);
     setLocationError(null);
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
+    acquireFix()
+      .then((fix) => {
         onOrigin({
-          id: `geo:${position.coords.latitude.toFixed(5)},${position.coords.longitude.toFixed(5)}`,
+          id: `geo:${fix.lat.toFixed(5)},${fix.lng.toFixed(5)}`,
           label: "Mi ubicación",
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
+          lat: fix.lat,
+          lng: fix.lng,
         });
-        setLocating(false);
-      },
-      () => {
-        setLocating(false);
-        setLocationError("No se pudo usar tu ubicación.");
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 20000 }
-    );
+      })
+      .catch(() => setLocationError("No se pudo usar tu ubicación."))
+      .finally(() => setLocating(false));
   };
 
   return (
@@ -282,8 +293,66 @@ function PlanSummary({
             : ` · ${formatClock(arrival.destSeconds)}`
           : ""}
       </span>
+      <PlanNotice plan={plan} arrival={arrival} />
     </span>
   );
+}
+
+function planServiceStatus(plan: TripPlan): ServiceStatus {
+  let open: ServiceStatus | null = null;
+  for (const leg of plan.legs) {
+    const status = serviceStatusOf(leg.serviceId);
+    if (status.state === "closed") return status;
+    if (status.state === "open" && status.closingSoon) open = status;
+    else if (!open && status.state === "open") open = status;
+  }
+  return open ?? { state: "unknown" };
+}
+
+function PlanNotice({ plan, arrival }: { plan: TripPlan; arrival?: PlanTimes }) {
+  const status = planServiceStatus(plan);
+  const leave = arrival?.leaveInSeconds;
+
+  if (status.state === "closed") {
+    return (
+      <span className="mt-1 block text-[11px] font-medium text-amber-700 dark:text-amber-400">
+        {describeStatus(status)}
+      </span>
+    );
+  }
+  if (leave != null) {
+    return (
+      <span
+        className={cn(
+          "mt-1 block text-[11px] font-medium",
+          leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"
+        )}
+      >
+        {leaveMessage(leave)}
+      </span>
+    );
+  }
+  if (status.state === "open" && status.closingSoon) {
+    return (
+      <span className="mt-1 block text-[11px] font-medium text-amber-700 dark:text-amber-400">
+        {describeStatus(status)}
+      </span>
+    );
+  }
+  if (arrival && arrival.waitSeconds == null && status.state === "open") {
+    return (
+      <span className="mt-1 block text-[11px] text-muted-foreground">
+        Sin micros reportando en este momento · hora estimada
+      </span>
+    );
+  }
+  return null;
+}
+
+function leaveMessage(seconds: number) {
+  if (seconds < -30) return "Si sales ahora no alcanzas esta micro; tomarías la siguiente";
+  if (seconds < 60) return "Sal ahora";
+  return `Sal en ${Math.round(seconds / 60)} min`;
 }
 
 function PlanStep({
@@ -398,7 +467,10 @@ function useApproachingBuses(plans: TripPlan[]) {
         }
       };
 
-      await Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()));
+      const [speeds] = await Promise.all([
+        loadSpeedProfiles(targets.map(([serviceId]) => serviceId)),
+        Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker())),
+      ]);
       if (cancelled) return;
 
       const next: Record<string, PlanTimes> = {};
@@ -413,7 +485,8 @@ function useApproachingBuses(plans: TripPlan[]) {
           second
             ? nearestBus(buses.get(second.serviceId) ?? [], second.serviceId, second.boardIndex)
             : null,
-          now
+          now,
+          speeds
         );
       }
       setByPlan(next);
@@ -461,9 +534,11 @@ function PlaceField({
   const recents = recentPlacesStore.use();
   const [awaitingAddress, setAwaitingAddress] = useState(false);
   const [lastSelected, setLastSelected] = useState(selected);
+  const [reporting, setReporting] = useState(false);
 
   if (selected !== lastSelected) {
     setLastSelected(selected);
+    setReporting(false);
     setQuery(selected?.label ?? "");
     setAwaitingAddress(false);
     setOpen(false);
@@ -658,6 +733,25 @@ function PlaceField({
             );
           })}
         </div>
+      )}
+      {selected?.kind === "address" && !showList && reportsAvailable() && (
+        reporting ? (
+          <ReportForm
+            kinds={["address_wrong"]}
+            context={{ lat: selected.lat, lng: selected.lng, subject: `Dirección: ${selected.label}` }}
+            onClose={() => setReporting(false)}
+            className="px-0.5 py-1"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setReporting(true)}
+            className="inline-flex items-center gap-1 px-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <Flag className="size-3" />
+            ¿Mal ubicada? Reportar
+          </button>
+        )
       )}
       {showList && (
         <ul className="max-h-72 overflow-y-auto rounded-lg border border-border/80 bg-background">
