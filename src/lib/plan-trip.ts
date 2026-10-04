@@ -1,7 +1,7 @@
 import type { Coordinates } from "@/lib/types";
 import plannerIndex from "@/data/planner-index.json";
 import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
-import { locateOnPath, slicePathBetween } from "@/lib/predict-bus";
+import { LEAD_SCALE, locateOnPath, MAX_LEAD_S, slicePathBetween } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
 
 type StopTuple = [string, string, number, number];
@@ -21,6 +21,14 @@ const index = plannerIndex as {
 };
 
 const WALK_METERS = 500;
+const NEAR_STOP_METERS = 400;
+const TIE_SECONDS_PER_METER = 0.05;
+const MAX_TRANSFER_BOARDS = 3;
+const TRANSFER_WALK_METERS = 150;
+const MAX_DIRECT_PLANS = 8;
+const MAX_CLOSE_DIRECT_PLANS = 3;
+const CLOSE_BOARD_METERS = 100;
+const MAX_TRANSFER_PLANS = 4;
 
 export type TripPlace = {
   id: string;
@@ -54,6 +62,8 @@ export type TripPlan = {
   walkMeters: number;
   boardWalk: number;
   alightWalk: number;
+  /** Walk between the stop where the first line drops you and the one where the second picks you up. */
+  transferWalk?: number;
 };
 
 export type ApproachingBus = {
@@ -68,6 +78,8 @@ export type PlanTimes = {
   /** How long you can wait before leaving to still catch the bus; negative means you would miss it. */
   leaveInSeconds: number | null;
   destSeconds: number;
+  /** Every leg of the plan has a bus reporting on its line right now. */
+  reporting: boolean;
 };
 
 const visits = new Map<number, { service: number; seq: number }[]>();
@@ -79,6 +91,38 @@ index.services.forEach((service, serviceIndex) => {
   });
 });
 
+const CELL_DEG = 0.002;
+const stopGrid = new Map<string, number[]>();
+index.stops.forEach((stop, stopIndex) => {
+  const key = `${Math.floor(stop[2] / CELL_DEG)}:${Math.floor(stop[3] / CELL_DEG)}`;
+  const cell = stopGrid.get(key);
+  if (cell) cell.push(stopIndex);
+  else stopGrid.set(key, [stopIndex]);
+});
+
+const aroundCache = new Map<number, { stop: number; meters: number }[]>();
+
+/** The stop itself plus every other stop within a short walk of it. */
+function stopsAround(stopIndex: number) {
+  const cached = aroundCache.get(stopIndex);
+  if (cached) return cached;
+  const center = stopCoords(stopIndex);
+  const row = Math.floor(center.lat / CELL_DEG);
+  const col = Math.floor(center.lng / CELL_DEG);
+  const found: { stop: number; meters: number }[] = [{ stop: stopIndex, meters: 0 }];
+  for (let dr = -1; dr <= 1; dr += 1) {
+    for (let dc = -1; dc <= 1; dc += 1) {
+      for (const other of stopGrid.get(`${row + dr}:${col + dc}`) ?? []) {
+        if (other === stopIndex) continue;
+        const distance = meters(center, stopCoords(other));
+        if (distance <= TRANSFER_WALK_METERS) found.push({ stop: other, meters: distance });
+      }
+    }
+  }
+  aroundCache.set(stopIndex, found);
+  return found;
+}
+
 function normalize(value: string) {
   return value
     .normalize("NFD")
@@ -89,8 +133,6 @@ function normalize(value: string) {
 const BUS_MPS = 5.5;
 const WALK_MPS = 1.3;
 const DWELL_S = 10;
-const LEAD_SCALE = 0.65;
-const MAX_LEAD_S = 60;
 const DEFAULT_HEADWAY_S = 360;
 const TRANSFER_BUFFER_S = 120;
 
@@ -136,18 +178,23 @@ function isExactStop(place: TripPlace, stopIndex: number) {
   return place.id.startsWith(`stop:${stopIndex}:`);
 }
 
+/**
+ * Stops of a service the traveler can reach on foot. A place that is itself a stop also
+ * lists the stops around it, so lines that merely pass nearby show up as alternatives
+ * instead of only the lines that serve that exact stop.
+ */
 function nearby(service: PlannerService, place: TripPlace) {
-  const exact: { seq: number; meters: number }[] = [];
-  const near: { seq: number; meters: number }[] = [];
+  const radius = place.id.startsWith("stop:") ? NEAR_STOP_METERS : WALK_METERS;
+  const hits: { seq: number; meters: number }[] = [];
   service.stops.forEach((stopIndex, seq) => {
     if (isExactStop(place, stopIndex)) {
-      exact.push({ seq, meters: 0 });
+      hits.push({ seq, meters: 0 });
       return;
     }
     const distance = meters(place, stopCoords(stopIndex));
-    if (distance <= WALK_METERS) near.push({ seq, meters: distance });
+    if (distance <= radius) hits.push({ seq, meters: distance });
   });
-  return exact.length > 0 ? exact : near;
+  return hits;
 }
 
 function buildLeg(
@@ -223,36 +270,59 @@ export function busEtaSeconds(
   return Math.max(0, (remainingMeters - lead) / speed);
 }
 
+/** A bus that gets to the stop this many seconds before you is treated as already gone. */
+const MISSED_GRACE_S = 30;
+
+/** Closest bus first: the order in which they will reach the stop. */
+function byArrival(buses: ApproachingBus | ApproachingBus[] | null) {
+  if (!buses) return [];
+  return Array.isArray(buses) ? [...buses].sort((a, b) => a.meters - b.meters) : [buses];
+}
+
+/**
+ * Times for a plan. `first` and `second` may be every bus approaching the boarding stop of
+ * each leg: the ones the traveler cannot reach in time are skipped, and `reporting` is false
+ * when none of a leg's buses can be caught.
+ */
 export function estimatePlanTimes(
   plan: TripPlan,
-  first: ApproachingBus | null,
-  second: ApproachingBus | null = null,
+  first: ApproachingBus | ApproachingBus[] | null,
+  second: ApproachingBus | ApproachingBus[] | null = null,
   now = Date.now(),
   speeds: Record<string, SpeedProfile> = {}
 ): PlanTimes {
   const walkToBoard = plan.boardWalk / WALK_MPS;
   const walkFromAlight = plan.alightWalk / WALK_MPS;
   const firstProfile = speeds[plan.legs[0].serviceId];
-  const wait = first
-    ? busEtaSeconds(first.meters, first.seenAt, now, approachSpeed(firstProfile, BUS_MPS))
-    : null;
+  const firstSpeed = approachSpeed(firstProfile, BUS_MPS);
+  const firstEtas = byArrival(first).map((bus) => ({
+    bus,
+    eta: busEtaSeconds(bus.meters, bus.seenAt, now, firstSpeed),
+  }));
+  const catchable = firstEtas.find(({ eta }) => eta - walkToBoard >= -MISSED_GRACE_S);
+  const wait = catchable?.eta ?? null;
   const boardAt = Math.max(walkToBoard, wait ?? DEFAULT_HEADWAY_S);
   let elapsed = boardAt + rideSeconds(plan.legs[0], firstProfile);
   const next = plan.legs[1];
+  let secondCaught = next == null;
   if (next) {
+    elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
     const nextProfile = speeds[next.serviceId];
-    const secondEta = second
-      ? busEtaSeconds(second.meters, second.seenAt, now, approachSpeed(nextProfile, BUS_MPS))
-      : null;
+    const nextSpeed = approachSpeed(nextProfile, BUS_MPS);
+    const secondEta = byArrival(second)
+      .map((bus) => busEtaSeconds(bus.meters, bus.seenAt, now, nextSpeed))
+      .find((eta) => eta - elapsed >= -MISSED_GRACE_S);
+    secondCaught = secondEta != null;
     elapsed +=
       (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) +
       rideSeconds(next, nextProfile);
   }
   return {
-    plate: first?.plate ?? null,
+    plate: catchable?.bus.plate ?? null,
     waitSeconds: wait,
     leaveInSeconds: wait == null ? null : wait - walkToBoard,
     destSeconds: elapsed + walkFromAlight,
+    reporting: catchable != null && secondCaught,
   };
 }
 
@@ -310,6 +380,43 @@ export function metersUntilBoard(serviceId: string, boardIndex: number, bus: Coo
   return Math.max(0, boardAlong - nearestAlong);
 }
 
+const cumulativeMeters = new Map<string, number[]>();
+
+/** Rough in-bus time between two stops of a service, used only to compare candidates. */
+function rideEstimate(service: PlannerService, fromSeq: number, toSeq: number) {
+  let along = cumulativeMeters.get(service.id);
+  if (!along) {
+    along = [0];
+    for (let i = 1; i < service.stops.length; i += 1) {
+      along.push(
+        along[i - 1] + meters(stopCoords(service.stops[i - 1]), stopCoords(service.stops[i]))
+      );
+    }
+    cumulativeMeters.set(service.id, along);
+  }
+  return (along[toSeq] - along[fromSeq]) / BUS_MPS + (toSeq - fromSeq) * DWELL_S;
+}
+
+/** Candidates compete on estimated seconds, so the cut-offs keep the quickest trips. */
+function tripScore(
+  boardWalk: number,
+  alightWalk: number,
+  rideSeconds: number,
+  busLead = 0
+) {
+  // Walking to the first stop overlaps with waiting for the bus, as in estimatePlanTimes.
+  // `busLead` is how much later the bus reaches this stop than the earliest stop of the same
+  // line the traveler could use: walking ahead never gets on an earlier bus, it only trades
+  // walking for riding, so the nearest stop must not lose to a farther one by a technicality.
+  // The small walking term breaks ties between lines that share a corridor in favor of the nearest.
+  return (
+    Math.max(boardWalk / WALK_MPS, DEFAULT_HEADWAY_S + busLead) +
+    rideSeconds +
+    alightWalk / WALK_MPS +
+    (boardWalk + alightWalk) * TIE_SECONDS_PER_METER
+  );
+}
+
 export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
   if (meters(from, to) < 200) return [];
 
@@ -318,6 +425,7 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
   index.services.forEach((service) => {
     const boards = nearby(service, from);
     const alights = nearby(service, to);
+    const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
     let best: {
       score: number;
       walk: number;
@@ -333,7 +441,12 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
         const boardWalk = Math.round(board.meters);
         const alightWalk = Math.round(alight.meters);
         const walk = boardWalk + alightWalk;
-        const score = walk + (alight.seq - board.seq) * 35;
+        const score = tripScore(
+          boardWalk,
+          alightWalk,
+          rideEstimate(service, board.seq, alight.seq),
+          rideEstimate(service, earliestBoard, board.seq)
+        );
         if (!best || score < best.score) {
           best = { score, walk, board: board.seq, alight: alight.seq, boardWalk, alightWalk };
         }
@@ -356,65 +469,126 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
 
   directs.sort((a, b) => a.score - b.score);
   const seenCodes = new Set<string>();
-  const directPlans = directs.flatMap(({ plan }) => {
+  const distinct = directs.flatMap(({ plan }) => {
     if (seenCodes.has(plan.legs[0].code)) return [];
     seenCodes.add(plan.legs[0].code);
     return [plan];
-  }).slice(0, 5);
+  });
+  // Besides the quickest lines, keep a few that board right where the traveler is, even
+  // when a farther stop saves a little time.
+  const directPlans = [
+    ...distinct.slice(0, MAX_DIRECT_PLANS),
+    ...distinct
+      .slice(MAX_DIRECT_PLANS)
+      .filter((plan) => plan.boardWalk <= CLOSE_BOARD_METERS)
+      .slice(0, MAX_CLOSE_DIRECT_PLANS),
+  ];
 
-  if (directPlans.length >= 2) return directPlans;
-
+  const directCodes = new Set(directPlans.map((plan) => plan.legs[0].code));
   const alightOptions = index.services.map((service) => nearby(service, to));
-  const bestTransfers = new Map<string, { score: number; plan: TripPlan }>();
+  type TransferCandidate = {
+    score: number;
+    service: PlannerService;
+    next: PlannerService;
+    boardSeq: number;
+    changeSeq: number;
+    nextSeq: number;
+    alightSeq: number;
+    boardWalk: number;
+    changeWalk: number;
+    alightWalk: number;
+  };
+  const bestTransfers = new Map<string, TransferCandidate>();
 
   index.services.forEach((service, serviceIndex) => {
-    const boards = nearby(service, from);
-    if (!boards.length) return;
-    const board = boards.reduce((best, hit) => (hit.meters < best.meters ? hit : best));
+    if (directCodes.has(service.code)) return;
+    const boards = nearby(service, from)
+      .sort((a, b) => a.meters - b.meters)
+      .slice(0, MAX_TRANSFER_BOARDS);
+    const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
 
-    for (let seq = board.seq + 1; seq < service.stops.length - 1; seq += 1) {
-      const stopIndex = service.stops[seq];
-      for (const visit of visits.get(stopIndex) ?? []) {
-        if (visit.service === serviceIndex) continue;
-        const next = index.services[visit.service];
-        if (next.code === service.code) continue;
-        const alight = alightOptions[visit.service]
-          .filter((hit) => hit.seq > visit.seq)
-          .reduce<{ seq: number; meters: number } | null>(
-            (best, hit) => (!best || hit.meters < best.meters ? hit : best),
-            null
-          );
-        if (!alight) continue;
+    for (const board of boards) {
+      for (let seq = board.seq + 1; seq < service.stops.length - 1; seq += 1) {
+        const changeStop = service.stops[seq];
+        // Any stop of another line within a short walk of this intermediate stop can be the change.
+        for (const { stop: nextStop, meters: changeMeters } of stopsAround(changeStop)) {
+          for (const visit of visits.get(nextStop) ?? []) {
+            if (visit.service === serviceIndex) continue;
+            const next = index.services[visit.service];
+            if (next.code === service.code || directCodes.has(next.code)) continue;
+            const options = alightOptions[visit.service];
+            if (options.length === 0) continue;
 
-        const key = `${service.code}>${next.code}`;
-        const boardWalk = Math.round(board.meters);
-        const alightWalk = Math.round(alight.meters);
-        const walk = boardWalk + alightWalk;
-        const score =
-          walk + (seq - board.seq) * 35 + (alight.seq - visit.seq) * 35 + 220;
-        const current = bestTransfers.get(key);
-        if (current && current.score <= score) continue;
+            let alight: { seq: number; meters: number } | null = null;
+            let alightScore = Number.POSITIVE_INFINITY;
+            for (const hit of options) {
+              if (hit.seq <= visit.seq) continue;
+              const hitScore = hit.meters / WALK_MPS + rideEstimate(next, visit.seq, hit.seq);
+              if (hitScore < alightScore) {
+                alightScore = hitScore;
+                alight = hit;
+              }
+            }
+            if (!alight) continue;
 
-        const first = buildLeg(service, board.seq, seq);
-        const second = buildLeg(next, visit.seq, alight.seq);
-        bestTransfers.set(key, {
-          score,
-          plan: {
-            id: `transfer-${first.serviceId}-${second.serviceId}-${seq}`,
-            legs: [first, second],
-            walkMeters: walk,
-            boardWalk,
-            alightWalk,
-          },
-        });
+            const boardWalk = Math.round(board.meters);
+            const alightWalk = Math.round(alight.meters);
+            const changeWalk = Math.round(changeMeters);
+            const score =
+              tripScore(
+                boardWalk,
+                alightWalk,
+                rideEstimate(service, board.seq, seq) +
+                  rideEstimate(next, visit.seq, alight.seq) +
+                  TRANSFER_BUFFER_S +
+                  changeWalk / WALK_MPS,
+                rideEstimate(service, earliestBoard, board.seq)
+              ) +
+              changeWalk * TIE_SECONDS_PER_METER;
+            const key = `${service.code}>${next.code}`;
+            const current = bestTransfers.get(key);
+            if (current && current.score <= score) continue;
+            bestTransfers.set(key, {
+              score,
+              service,
+              next,
+              boardSeq: board.seq,
+              changeSeq: seq,
+              nextSeq: visit.seq,
+              alightSeq: alight.seq,
+              boardWalk,
+              changeWalk,
+              alightWalk,
+            });
+          }
+        }
       }
     }
   });
 
-  const transferPlans = [...bestTransfers.values()]
+  const transfers = [...bestTransfers.values()]
     .sort((a, b) => a.score - b.score)
-    .slice(0, 3)
-    .map((item) => item.plan);
+    .slice(0, MAX_TRANSFER_PLANS)
+    .map((item) => {
+      const first = buildLeg(item.service, item.boardSeq, item.changeSeq);
+      const second = buildLeg(item.next, item.nextSeq, item.alightSeq);
+      return {
+        score: item.score,
+        plan: {
+          id: `transfer-${first.serviceId}-${second.serviceId}-${item.boardSeq}-${item.changeSeq}-${item.nextSeq}`,
+          legs: [first, second],
+          walkMeters: item.boardWalk + item.changeWalk + item.alightWalk,
+          boardWalk: item.boardWalk,
+          alightWalk: item.alightWalk,
+          transferWalk: item.changeWalk,
+        } satisfies TripPlan,
+      };
+    });
 
-  return [...directPlans, ...transferPlans].slice(0, 6);
+  const scored = new Map<string, number>();
+  directs.forEach(({ plan, score }) => scored.set(plan.id, score));
+  transfers.forEach(({ plan, score }) => scored.set(plan.id, score));
+  return [...directPlans, ...transfers.map((item) => item.plan)].sort(
+    (a, b) => (scored.get(a.id) ?? 0) - (scored.get(b.id) ?? 0)
+  );
 }

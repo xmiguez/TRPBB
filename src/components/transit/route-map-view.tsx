@@ -119,7 +119,6 @@ export function RouteMapView({
   const ignoreNextClick = useRef(false);
   const mapRef = useRef<LeafletMap | null>(null);
   const coarsePointer = useCoarsePointer();
-  const pickSnap = coarsePointer ? 150 : 80;
 
   const openBusRoute = useCallback(
     (bus: LiveBus) => {
@@ -138,12 +137,12 @@ export function RouteMapView({
       return;
     }
     if (pickTarget && onPickPlace) {
-      onPickPlace(placeFromLatLng(stop.lat, stop.lng, pickSnap, stop));
+      onPickPlace(placeFromLatLng(stop.lat, stop.lng, stop));
       return;
     }
     skipMapClear.current = true;
     setSelectedStop(stop);
-  }, [onPickPlace, pickSnap, pickTarget]);
+  }, [onPickPlace, pickTarget]);
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
       if (ignoreNextClick.current) {
@@ -153,7 +152,7 @@ export function RouteMapView({
       if (pickTarget && onPickPlace) {
         if (coarsePointer) return;
         const { lat, lng } = event.latlng;
-        onPickPlace(placeFromLatLng(lat, lng, pickSnap));
+        onPickPlace(placeFromLatLng(lat, lng));
         return;
       }
       if (skipMapClear.current) {
@@ -163,21 +162,21 @@ export function RouteMapView({
       setSelectedStop(null);
       onClearLine?.();
     },
-    [coarsePointer, onClearLine, onPickPlace, pickSnap, pickTarget]
+    [coarsePointer, onClearLine, onPickPlace, pickTarget]
   );
   const handleHold = useCallback(
     (lat: number, lng: number) => {
       if (!onHoldPlace) return;
       ignoreNextClick.current = true;
-      onHoldPlace(placeFromLatLng(lat, lng, pickSnap));
+      onHoldPlace(placeFromLatLng(lat, lng));
     },
-    [onHoldPlace, pickSnap]
+    [onHoldPlace]
   );
   const confirmPickAtCenter = useCallback(() => {
     const center = mapRef.current?.getCenter();
     if (!center || !onPickPlace) return;
-    onPickPlace(placeFromLatLng(center.lat, center.lng, pickSnap));
-  }, [onPickPlace, pickSnap]);
+    onPickPlace(placeFromLatLng(center.lat, center.lng));
+  }, [onPickPlace]);
   const positions = useMemo(
     () => (variant?.path ?? []).map((point) => [point.lat, point.lng] as LatLngExpression),
     [variant]
@@ -195,6 +194,7 @@ export function RouteMapView({
     () =>
       tripPaths.map((path) => ({
         color: path.color,
+        walk: path.walk,
         positions: path.points.map((point) => [point.lat, point.lng] as LatLngExpression),
       })),
     [tripPaths]
@@ -325,10 +325,11 @@ export function RouteMapView({
         )}
         {tripLines.map((path, index) => (
           <MemoRouteLine
-            key={`${path.color}-${index}`}
+            key={`${path.walk ? "walk" : "ride"}-${path.color}-${index}`}
             positions={path.positions}
             color={path.color}
             dark={darkMap}
+            walk={path.walk}
           />
         ))}
         {tripPins.map((pin) => (

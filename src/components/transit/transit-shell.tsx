@@ -16,8 +16,13 @@ import { BUS_LINES, searchLines } from "@/lib/routes";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
 import { readTripFromSearch, tripUrl } from "@/lib/trip-url";
 import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
+import { useReverseLabel } from "@/lib/use-reverse-label";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { useWalkRoutes, type WalkSegment } from "@/lib/use-walk-routes";
 import { cn } from "@/lib/utils";
+import { MAX_WALK_METERS, MIN_WALK_METERS, midpointOf } from "@/lib/walk-route";
+
+const WALK_COLOR = "#475569";
 
 export function TransitShell() {
   const lines = BUS_LINES;
@@ -41,6 +46,8 @@ export function TransitShell() {
   const [origin, setOrigin] = useState<TripPlace | null>(null);
   const [destination, setDestination] = useState<TripPlace | null>(null);
   const [pickTarget, setPickTarget] = useState<"origin" | "destination" | null>(null);
+  useReverseLabel(origin, setOrigin);
+  useReverseLabel(destination, setDestination);
   const [, startTransition] = useTransition();
   const [cameraNonce, setCameraNonce] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
@@ -144,12 +151,38 @@ export function TransitShell() {
     ? live.buses.filter((bus) => bus.plate === focusedPlate)
     : live.buses;
   const variantBuses = visibleBuses.filter((bus) => bus.direction === liveDirection);
-  const tripPaths = useMemo(
+  const walkSegments = useMemo(() => {
+    if (mode !== "plan" || !trip) return [];
+    const first = trip.legs[0];
+    const last = trip.legs[trip.legs.length - 1];
+    const hops: WalkSegment[] = [];
+    if (origin) hops.push({ from: origin, to: first.board });
+    if (trip.legs.length > 1) hops.push({ from: first.alight, to: trip.legs[1].board });
+    if (destination) hops.push({ from: last.alight, to: destination });
+    return hops.filter((hop) => {
+      const distance = metersBetween(hop.from, hop.to);
+      return distance >= MIN_WALK_METERS && distance <= MAX_WALK_METERS;
+    });
+  }, [destination, mode, origin, trip]);
+  const walkRoutes = useWalkRoutes(walkSegments);
+  const tripPaths = useMemo(() => {
+    if (mode !== "plan" || !trip) return [];
+    return [
+      ...trip.legs.map((leg) => ({ color: leg.color, points: leg.path })),
+      ...walkRoutes.map((route) => ({ color: WALK_COLOR, points: route.points, walk: true })),
+    ];
+  }, [mode, trip, walkRoutes]);
+  const walkChips = useMemo(
     () =>
-      mode === "plan" && trip
-        ? trip.legs.map((leg) => ({ color: leg.color, points: leg.path }))
-        : [],
-    [mode, trip]
+      walkRoutes
+        .filter((route) => route.meters >= 80)
+        .map((route) => ({
+          ...midpointOf(route.points),
+          label: `A pie · ${route.meters} m`,
+          color: WALK_COLOR,
+          mark: "chip" as const,
+        })),
+    [walkRoutes]
   );
   const tripPins = useMemo(() => {
     if (mode !== "plan") return [];
@@ -195,7 +228,7 @@ export function TransitShell() {
           mark: "letter",
         });
       }
-      return pins;
+      return [...pins, ...walkChips];
     }
 
     if (origin) {
@@ -211,7 +244,7 @@ export function TransitShell() {
       });
     }
     return pins;
-  }, [destination, mode, origin, trip]);
+  }, [destination, mode, origin, trip, walkChips]);
 
   const handleSelectLine = (lineId: string, variantId?: string, plate?: string) => {
     if (lineId === selectedLineId && !variantId) {

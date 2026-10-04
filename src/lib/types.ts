@@ -47,6 +47,7 @@ export type LiveBusStatus = "idle" | "loading" | "live" | "error";
 export type TripMapPath = {
   color: string;
   points: Coordinates[];
+  walk?: boolean;
 };
 
 export type TripMapPin = {

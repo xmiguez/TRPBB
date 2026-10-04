@@ -1,25 +1,25 @@
 import type { LatLngExpression, Map as LeafletMap } from "leaflet";
-import { nearestStop, type MapStop } from "@/lib/map-stops";
+import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
 
-export function placeFromLatLng(
-  lat: number,
-  lng: number,
-  snapMeters: number,
-  stop?: MapStop
-): TripPlace {
-  const match = stop ?? nearestStop(lat, lng, snapMeters);
-  if (match) {
+export const MAP_POINT_LABEL = "Punto en el mapa";
+
+/**
+ * A tapped stop marker becomes that stop; any other tap keeps the exact spot, since
+ * the planner already looks for stops within walking distance of it.
+ */
+export function placeFromLatLng(lat: number, lng: number, stop?: MapStop): TripPlace {
+  if (stop) {
     return {
-      id: `stop:${match.id}`,
-      label: match.name,
-      lat: match.lat,
-      lng: match.lng,
+      id: `stop:${stop.id}`,
+      label: stop.name,
+      lat: stop.lat,
+      lng: stop.lng,
     };
   }
   return {
     id: `point:${lat.toFixed(5)},${lng.toFixed(5)}`,
-    label: "Punto en el mapa",
+    label: MAP_POINT_LABEL,
     lat,
     lng,
   };

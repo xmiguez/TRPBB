@@ -8,7 +8,7 @@ export async function GET() {
     return Response.json(payload, {
       // Shared across every visitor at the edge, so the origin sees roughly one
       // scrape per few seconds regardless of traffic or instance restarts.
-      headers: { "Cache-Control": "public, s-maxage=5, stale-while-revalidate=10" },
+      headers: { "Cache-Control": "public, s-maxage=3, stale-while-revalidate=4" },
     });
   } catch {
     return Response.json({ error: "Sin datos en vivo" }, { status: 502 });

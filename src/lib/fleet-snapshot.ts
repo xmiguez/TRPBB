@@ -2,7 +2,7 @@ import type { LiveBus } from "@/lib/types";
 import { fetchRouteMachines } from "@/lib/live-machines";
 import { BUS_LINES } from "@/lib/routes";
 
-const TTL_MS = 5_000;
+const TTL_MS = 3_000;
 const WORKERS = 16;
 
 export const TARGETS = BUS_LINES.flatMap((line) => {

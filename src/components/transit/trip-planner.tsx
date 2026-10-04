@@ -70,8 +70,20 @@ export function TripPlanner({
     }
     return next;
   }, [arrivals.byPlan, plans]);
+  const searchKey = `${origin?.id ?? ""}|${destination?.id ?? ""}`;
+  const [showAllFor, setShowAllFor] = useState<string | null>(null);
+  const showAll = showAllFor === searchKey;
+  const operating = useMemo(
+    () =>
+      plans.filter(
+        (plan) => planServiceStatus(plan).state !== "closed" && timings[plan.id]?.reporting
+      ),
+    [plans, timings]
+  );
+  // Until the live feed answers nobody is "reporting" yet, so keep the list for later.
   const ranked = useMemo(() => {
-    return [...plans].sort((left, right) => {
+    const listed = showAll ? plans : arrivals.ready ? operating : [];
+    return [...listed].sort((left, right) => {
       const leftClosed = planServiceStatus(left).state === "closed";
       const rightClosed = planServiceStatus(right).state === "closed";
       if (leftClosed !== rightClosed) return leftClosed ? 1 : -1;
@@ -82,10 +94,10 @@ export function TripPlanner({
       if (rightTime == null) return -1;
       return leftTime - rightTime;
     });
-  }, [plans, timings]);
+  }, [arrivals.ready, operating, plans, showAll, timings]);
+  const hiddenCount = plans.length - operating.length;
   const plannedFor = useRef("");
   const followNearest = useRef(true);
-  const searchKey = `${origin?.id ?? ""}|${destination?.id ?? ""}`;
 
   useEffect(() => {
     followNearest.current = true;
@@ -214,6 +226,27 @@ export function TripPlanner({
             No hay una línea directa ni un transbordo a menos de 500 m de esos
             puntos.
           </p>
+        ) : !showAll && !arrivals.ready ? (
+          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">
+            Buscando micros en servicio…
+          </p>
+        ) : ranked.length === 0 ? (
+          <div className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">
+            <p>
+              Ninguna línea de este viaje tiene micros que alcances a tomar ahora, o están
+              fuera de horario.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                followNearest.current = true;
+                setShowAllFor(searchKey);
+              }}
+              className="mt-2 text-[12px] underline underline-offset-2 hover:text-foreground"
+            >
+              Ver las {plans.length} opciones sin datos en vivo
+            </button>
+          </div>
         ) : (
           <ul className="flex flex-col gap-1">
             {ranked.map((plan) => (
@@ -236,6 +269,13 @@ export function TripPlanner({
               </li>
             ))}
           </ul>
+        )}
+        {origin && destination && !showAll && arrivals.ready && hiddenCount > 0 && ranked.length > 0 && (
+          <p className="px-2 pt-2 text-center text-[11px] text-muted-foreground/70">
+            {hiddenCount === 1
+              ? "1 opción oculta: sin micros que alcances, o fuera de horario"
+              : `${hiddenCount} opciones ocultas: sin micros que alcances, o fuera de horario`}
+          </p>
         )}
       </div>
     </div>
@@ -278,11 +318,30 @@ function PlanSummary({
         </span>
       </span>
       <span className="mt-1.5 flex flex-col gap-0.5">
-        <PlanStep color={first.color} label="Sube" name={first.boardName} />
+        <PlanStep
+          color={first.color}
+          label="Sube"
+          name={first.boardName}
+          walk={plan.boardWalk}
+        />
         {second && (
-          <PlanStep color="#b45309" label="Cambio" name={first.alightName} />
+          <PlanStep
+            color="#b45309"
+            label="Cambio"
+            name={
+              first.alightName === second.boardName
+                ? first.alightName
+                : `${first.alightName} → ${second.boardName}`
+            }
+            walk={plan.transferWalk}
+          />
         )}
-        <PlanStep color={alight.color} label="Baja" name={alight.alightName} />
+        <PlanStep
+          color={alight.color}
+          label="Baja"
+          name={alight.alightName}
+          walk={plan.alightWalk}
+        />
       </span>
       <span className="mt-1 block text-[11px] text-muted-foreground">
         {plan.legs.reduce((total, leg) => total + leg.stopCount, 0)} paradas
@@ -359,10 +418,12 @@ function PlanStep({
   color,
   label,
   name,
+  walk = 0,
 }: {
   color: string;
   label: string;
   name: string;
+  walk?: number;
 }) {
   return (
     <span className="flex min-w-0 items-baseline gap-2 text-[12px] leading-snug">
@@ -373,6 +434,9 @@ function PlanStep({
         {label}
       </span>
       <span className="min-w-0 truncate text-muted-foreground">{name}</span>
+      {walk >= 25 && (
+        <span className="shrink-0 text-[10px] text-muted-foreground/70">a {walk} m</span>
+      )}
     </span>
   );
 }
@@ -396,20 +460,14 @@ function formatClock(fromNowSeconds: number) {
   });
 }
 
-function nearestBus(
-  buses: LiveBus[],
-  serviceId: string,
-  boardIndex: number
-) {
-  let best: { plate: string; meters: number; seenAt: string } | null = null;
+function approachingBuses(buses: LiveBus[], serviceId: string, boardIndex: number) {
+  const approaching: { plate: string; meters: number; seenAt: string }[] = [];
   for (const bus of buses) {
     const remaining = metersUntilBoard(serviceId, boardIndex, bus);
     if (remaining == null) continue;
-    if (!best || remaining < best.meters) {
-      best = { plate: bus.plate, meters: remaining, seenAt: bus.seenAt };
-    }
+    approaching.push({ plate: bus.plate, meters: remaining, seenAt: bus.seenAt });
   }
-  return best;
+  return approaching;
 }
 
 function useApproachingBuses(plans: TripPlan[]) {
@@ -481,9 +539,9 @@ function useApproachingBuses(plans: TripPlan[]) {
         if (!first) continue;
         next[plan.id] = estimatePlanTimes(
           plan,
-          nearestBus(buses.get(first.serviceId) ?? [], first.serviceId, first.boardIndex),
+          approachingBuses(buses.get(first.serviceId) ?? [], first.serviceId, first.boardIndex),
           second
-            ? nearestBus(buses.get(second.serviceId) ?? [], second.serviceId, second.boardIndex)
+            ? approachingBuses(buses.get(second.serviceId) ?? [], second.serviceId, second.boardIndex)
             : null,
           now,
           speeds

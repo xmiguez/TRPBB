@@ -5,42 +5,9 @@ import {
   guessAddressFromStreets,
   parseChileanAddress,
 } from "@/lib/geocode-address";
+import { placeLabel, reverseLabel, type NominatimPlace } from "@/lib/nominatim-label";
 import type { TripPlace } from "@/lib/plan-trip";
 import { clientKey, RateLimiter, SerialThrottle, TtlCache } from "@/lib/server-guards";
-
-type NominatimPlace = {
-  place_id?: number;
-  class?: string;
-  type?: string;
-  addresstype?: string;
-  display_name?: string;
-  lat?: string;
-  lon?: string;
-  address?: {
-    house_number?: string;
-    road?: string;
-    neighbourhood?: string;
-    suburb?: string;
-    city?: string;
-    town?: string;
-    village?: string;
-    municipality?: string;
-  };
-};
-
-function placeLabel(item: NominatimPlace) {
-  const address = item.address ?? {};
-  const commune = address.city || address.town || address.municipality || "";
-  const street = [address.road, address.house_number].filter(Boolean).join(" ");
-  const area = address.neighbourhood || address.suburb || address.village || "";
-  const name = street || area || item.display_name?.split(",")[0]?.trim() || "";
-  const parts = [name];
-  if (area && street && area.toLowerCase() !== name.toLowerCase()) parts.push(area);
-  if (commune && !parts.some((part) => part.toLowerCase() === commune.toLowerCase())) {
-    parts.push(commune);
-  }
-  return parts.filter(Boolean).join(", ");
-}
 
 function inBounds(lat: number, lng: number) {
   return (
@@ -114,7 +81,60 @@ async function searchNominatim(query: string): Promise<TripPlace[]> {
   });
 }
 
+const reverseCache = new TtlCache<string | null>(30 * 60_000, 600);
+
+async function reverseNominatim(lat: number, lng: number): Promise<string | null> {
+  const url = new URL("https://nominatim.openstreetmap.org/reverse");
+  url.searchParams.set("lat", String(lat));
+  url.searchParams.set("lon", String(lng));
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("zoom", "18");
+  url.searchParams.set("addressdetails", "1");
+  url.searchParams.set("accept-language", "es");
+
+  const response = await nominatimGate.run(() =>
+    fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "TRPBB/0.1 (planificador Gran Concepcion)",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(6_000),
+    })
+  );
+  if (!response.ok) return null;
+  return reverseLabel((await response.json()) as NominatimPlace, { lat, lng });
+}
+
+async function handleReverse(request: NextRequest, lat: number, lng: number) {
+  if (!inBounds(lat, lng)) return Response.json({ label: null });
+
+  // ~11 m cells: neighbouring taps share an answer without mixing up different streets.
+  const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const cached = reverseCache.get(key);
+  if (cached !== undefined) return Response.json({ label: cached }, { headers: CACHE_HEADERS });
+
+  if (!limiter.allow(clientKey(request))) {
+    return Response.json({ label: null }, { status: 429, headers: { "Retry-After": "30" } });
+  }
+  try {
+    const label = await reverseNominatim(lat, lng);
+    reverseCache.set(key, label);
+    return Response.json({ label }, { headers: CACHE_HEADERS });
+  } catch {
+    return Response.json({ label: null });
+  }
+}
+
 export async function GET(request: NextRequest) {
+  const params = request.nextUrl.searchParams;
+  if (params.has("lat") && params.has("lng")) {
+    const lat = Number(params.get("lat"));
+    const lng = Number(params.get("lng"));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return Response.json({ label: null });
+    return handleReverse(request, lat, lng);
+  }
+
   const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
   if (query.length < 3 || query.length > 120) {
     return Response.json({ places: [] });

@@ -9,10 +9,12 @@ function RouteLine({
   positions,
   color,
   dark,
+  walk = false,
 }: {
   positions: LatLngExpression[];
   color: string;
   dark: boolean;
+  walk?: boolean;
 }) {
   const stroke = readableRouteColor(color, dark);
   const keepRoute = useMemo(
@@ -36,12 +38,13 @@ function RouteLine({
   const line = useMemo(
     () => ({
       color: stroke,
-      weight: 3.5,
-      opacity: 0.82,
+      weight: walk ? 4 : 3.5,
+      opacity: walk ? 0.95 : 0.82,
+      dashArray: walk ? "1 8" : undefined,
       lineJoin: "round" as const,
       lineCap: "round" as const,
     }),
-    [stroke]
+    [stroke, walk]
   );
   return (
     <>

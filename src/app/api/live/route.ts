@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     const buses = await fetchRouteMachines(route, direction);
     return Response.json(
       { buses, updatedAt: new Date().toISOString() },
-      { headers: { "Cache-Control": "public, s-maxage=3, stale-while-revalidate=6" } }
+      { headers: { "Cache-Control": "public, s-maxage=2, stale-while-revalidate=3" } }
     );
   } catch {
     return Response.json({ error: "Sin datos en vivo" }, { status: 502 });

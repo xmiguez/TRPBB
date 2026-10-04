@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { LiveBus, LiveBusStatus } from "@/lib/types";
 
 const REFRESH_MS = 3_000;
-const FLEET_REFRESH_MS = 6_000;
+const FLEET_REFRESH_MS = 4_000;
 const HOLD_MS = 240_000;
 
 type HeldBus = {

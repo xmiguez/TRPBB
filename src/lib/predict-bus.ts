@@ -7,8 +7,10 @@ const SPEED_BLEND = 0.4;
 // Transapp fixes are 20-60 s old when they arrive and ~30 s apart. Replaying the
 // whole age would overshoot every stop, so only part of it is projected (hedged
 // towards the middle of the error range) and never more than a minute of it.
-const LEAD_SCALE = 0.65;
-const MAX_LEAD_S = 60;
+// Buses were showing up on the street before they did on the map, so the share
+// projected was raised from 0.65 to 0.8: close the gap without overshooting stops.
+export const LEAD_SCALE = 0.8;
+export const MAX_LEAD_S = 60;
 const BACK_TOLERANCE_M = 60;
 // How hard the marker chases its target: gap / TAU extra m/s, between a slow
 // crawl and double the bus speed, so catching up reads as driving, not jumping.
