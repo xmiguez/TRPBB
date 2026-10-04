@@ -29,6 +29,7 @@ export async function fetchRouteMachines(
       Accept: "application/json",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
   });
 
   if (!response.ok) {
@@ -37,15 +38,15 @@ export async function fetchRouteMachines(
 
   const payload = (await response.json()) as MachinePayload;
   return (payload.machines ?? []).flatMap((machine) => {
-  const plate = (machine.licensePlate ?? "")
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, "");
-  const lat = Number(machine.latitude);
-  const lng = Number(machine.longitude);
-  if (!/^[A-Z0-9]{4,8}$/.test(plate) || !Number.isFinite(lat) || !Number.isFinite(lng)) {
-    return [];
-  }
+    const plate = (machine.licensePlate ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "");
+    const lat = Number(machine.latitude);
+    const lng = Number(machine.longitude);
+    if (!/^[A-Z0-9]{4,8}$/.test(plate) || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return [];
+    }
 
     return [
       {

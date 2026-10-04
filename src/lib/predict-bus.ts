@@ -112,8 +112,14 @@ export function slicePathBetween(
 
 export function pointAlongPath(path: PathIndex, along: number) {
   const target = Math.min(Math.max(along, 0), path.length);
-  let i = 1;
-  while (i < path.cum.length && path.cum[i] < target) i += 1;
+  let low = 1;
+  let high = path.cum.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (path.cum[mid] < target) low = mid + 1;
+    else high = mid;
+  }
+  const i = low;
   const a = path.points[i - 1];
   const b = path.points[i] ?? a;
   const span = path.cum[i] - path.cum[i - 1] || 1;
@@ -289,7 +295,8 @@ export function predictBus(
   const gpsAlong = gpsAlongFor(bus, path, motion);
 
   if (path && gpsAlong != null) {
-    const target = Math.min(gpsAlong + lead, path.length);    const previous = motion?.path === path ? motion.along : null;
+    const target = Math.min(gpsAlong + lead, path.length);
+    const previous = motion?.path === path ? motion.along : null;
     const along = Math.min(Math.max(follow(previous, target, cruise, dt), 0), path.length);
     const next = pointAlongPath(path, along);
     return finishMotion(bus, speed, next.point, next.heading, along, gpsAlong, path, now);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, LocateFixed, MousePointer2 } from "lucide-react";
+import { ArrowRight, LocateFixed, MousePointer2, Share2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
   estimatePlanTimes,
@@ -14,6 +14,15 @@ import {
 } from "@/lib/plan-trip";
 import { formatParsedAddress, parseChileanAddress } from "@/lib/geocode-address";
 import type { LiveBus } from "@/lib/types";
+import {
+  recentPlacesStore,
+  rememberPlace,
+  savedPlacesStore,
+  setSavedPlace,
+  SLOT_LABEL,
+  type SavedSlot,
+} from "@/lib/saved";
+import { useLatest } from "@/lib/use-latest";
 import { operatorForLine } from "@/lib/operators";
 import { cn } from "@/lib/utils";
 
@@ -42,6 +51,7 @@ export function TripPlanner({
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
 
   const plans = useMemo(
     () => (origin && destination ? planTrips(origin, destination) : []),
@@ -77,6 +87,21 @@ export function TripPlanner({
     onSelect(ranked[0] ?? null);
     if (arrivals.ready) followNearest.current = false;
   }, [arrivals.ready, onSelect, ranked]);
+
+  const shareTrip = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Viaje en micro · TRPBB", url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShareNotice("Enlace copiado");
+    } catch {
+      setShareNotice("No se pudo compartir");
+    }
+    window.setTimeout(() => setShareNotice(null), 2500);
+  };
 
   const useMyLocation = () => {
     if (!navigator.geolocation) {
@@ -126,20 +151,32 @@ export function TripPlanner({
             <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
             Mi ubicación
           </button>
-          {(origin || destination) && (
-            <button
-              type="button"
-              onClick={() => {
-                onOrigin(null);
-                onDestination(null);
-                onPickTarget(null);
-                onSelect(null);
-              }}
-              className="text-[11px] text-muted-foreground/70 transition-colors hover:text-muted-foreground"
-            >
-              Limpiar
-            </button>
-          )}
+          <div className="flex items-center gap-3">
+            {origin && destination && (
+              <button
+                type="button"
+                onClick={() => void shareTrip()}
+                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <Share2 className="size-3" />
+                {shareNotice ?? "Compartir"}
+              </button>
+            )}
+            {(origin || destination) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOrigin(null);
+                  onDestination(null);
+                  onPickTarget(null);
+                  onSelect(null);
+                }}
+                className="text-[11px] text-muted-foreground/70 transition-colors hover:text-muted-foreground"
+              >
+                Limpiar
+              </button>
+            )}
+          </div>
         </div>
         {locationError && (
           <p className="text-[11px] text-muted-foreground">{locationError}</p>
@@ -272,6 +309,7 @@ function PlanStep({
 }
 
 const REFRESH_MS = 15_000;
+const NO_PLACES: TripPlace[] = [];
 
 function formatWait(seconds: number) {
   const minutes = Math.max(0, Math.round(seconds / 60));
@@ -315,8 +353,7 @@ function useApproachingBuses(plans: TripPlan[]) {
         .join(",")
     )
     .join("|");
-  const plansRef = useRef(plans);
-  plansRef.current = plans;
+  const plansRef = useLatest(plans);
 
   useEffect(() => {
     const current = plansRef.current;
@@ -392,7 +429,7 @@ function useApproachingBuses(plans: TripPlan[]) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [key]);
+  }, [key, plansRef]);
 
   return { byPlan, ready };
 }
@@ -418,26 +455,31 @@ function PlaceField({
 }) {
   const [query, setQuery] = useState(selected?.label ?? "");
   const [open, setOpen] = useState(false);
-  const [addresses, setAddresses] = useState<TripPlace[]>([]);
+  const [fetchedAddresses, setAddresses] = useState<TripPlace[]>(NO_PLACES);
   const [loading, setLoading] = useState(false);
-  const pendingAddress = useRef(false);
+  const saved = savedPlacesStore.use();
+  const recents = recentPlacesStore.use();
+  const [awaitingAddress, setAwaitingAddress] = useState(false);
+  const [lastSelected, setLastSelected] = useState(selected);
 
-  useEffect(() => {
+  if (selected !== lastSelected) {
+    setLastSelected(selected);
     setQuery(selected?.label ?? "");
-    if (!selected) setOpen(false);
-  }, [selected]);
+    setAwaitingAddress(false);
+    setOpen(false);
+  }
+
+  const tooShort = query.trim().length < 3;
+  const settled = Boolean(selected && query === selected.label);
 
   useEffect(() => {
-    if (selected && query === selected.label) return;
+    if (settled || tooShort) return;
     const trimmed = query.trim();
-    if (trimmed.length < 3) {
-      setAddresses([]);
-      setLoading(false);
-      return;
-    }
 
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    let retry = 0;
+
+    const load = async (attempt: number) => {
       setLoading(true);
       try {
         const response = await fetch(`/api/geocode?q=${encodeURIComponent(trimmed)}`, {
@@ -445,21 +487,32 @@ function PlaceField({
         });
         if (!response.ok) return;
         const data = (await response.json()) as { places: TripPlace[] };
-        setAddresses(data.places ?? []);
+        const places = data.places ?? [];
+        setAddresses(places);
+        // The server keeps loading street data after answering with a rough guess,
+        // so asking again shortly after usually returns the exact spot.
+        const rough = places.some((place) => place.hint === "Ubicación aproximada");
+        if (rough && attempt < 2) {
+          retry = window.setTimeout(() => void load(attempt + 1), 7_000);
+        }
       } catch {
         if (controller.signal.aborted) return;
         setAddresses([]);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
-    }, 280);
+    };
+    const timer = window.setTimeout(() => void load(0), 280);
 
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      window.clearTimeout(retry);
     };
-  }, [query, selected]);
+  }, [query, settled, tooShort]);
 
+  const addresses = tooShort ? NO_PLACES : fetchedAddresses;
+  const searching = loading && !tooShort && !settled;
   const parsed = parseChileanAddress(query);
   const typedLabel = formatParsedAddress(parsed);
   const stops = searchStops(query, 5).map((place) => ({
@@ -475,7 +528,11 @@ function PlaceField({
         lat: geocoded?.lat ?? 0,
         lng: geocoded?.lng ?? 0,
         kind: "address",
-        hint: geocoded ? "Dirección" : loading ? "Buscando en el mapa…" : "Dirección",
+        hint: geocoded
+          ? (geocoded.hint ?? "Dirección")
+          : searching
+            ? "Buscando en el mapa…"
+            : "No se encontró en el mapa",
       }
     : null;
 
@@ -493,33 +550,43 @@ function PlaceField({
     if (typedAddress && place.kind === "address") continue;
     addSuggestion(place);
   }
-  const visible = suggestions.slice(0, 8);
+  const typed = query.trim().length >= 2;
+  const quickPlaces: TripPlace[] = [];
+  for (const slot of ["casa", "trabajo"] as const) {
+    const place = saved[slot];
+    if (place) quickPlaces.push({ ...place, hint: SLOT_LABEL[slot] });
+  }
+  for (const place of recents) {
+    if (quickPlaces.some((item) => item.id === place.id)) continue;
+    quickPlaces.push({ ...place, hint: "Reciente" });
+  }
+  const visible = typed ? suggestions.slice(0, 8) : quickPlaces.slice(0, 6);
+  const showList = open && (typed || quickPlaces.length > 0);
 
   const pick = (place: TripPlace) => {
     if (place.kind === "address" && (!place.lat || !place.lng)) {
       if (geocoded) {
-        pendingAddress.current = false;
         setQuery(geocoded.label);
         setOpen(false);
+        rememberPlace(geocoded);
         onSelect(geocoded);
         return;
       }
-      pendingAddress.current = true;
+      if (searching) setAwaitingAddress(true);
       return;
     }
-    pendingAddress.current = false;
+    setAwaitingAddress(false);
     setQuery(place.label);
     setOpen(false);
+    rememberPlace(place);
     onSelect(place);
   };
 
   useEffect(() => {
-    if (!pendingAddress.current || !geocoded) return;
-    pendingAddress.current = false;
-    setQuery(geocoded.label);
-    setOpen(false);
+    if (!awaitingAddress || !geocoded) return;
+    rememberPlace(geocoded);
     onSelect(geocoded);
-  }, [geocoded, onSelect]);
+  }, [awaitingAddress, geocoded, onSelect]);
 
   return (
     <div className="space-y-1">
@@ -545,6 +612,7 @@ function PlaceField({
             enterKeyHint="search"
             onChange={(event) => {
               setQuery(event.target.value);
+              setAwaitingAddress(false);
               setOpen(true);
               if (selected) onSelect(null);
             }}
@@ -573,11 +641,29 @@ function PlaceField({
           Mapa
         </button>
       </div>
-      {open && query.trim().length >= 2 && (
+      {selected && !showList && (
+        <div className="flex gap-3 px-0.5">
+          {(Object.keys(SLOT_LABEL) as SavedSlot[]).map((slot) => {
+            const isSaved = saved[slot]?.id === selected.id;
+            return (
+              <button
+                key={slot}
+                type="button"
+                onClick={() => setSavedPlace(slot, isSaved ? null : selected)}
+                aria-pressed={isSaved}
+                className="text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {isSaved ? `✓ ${SLOT_LABEL[slot]}` : `Guardar como ${SLOT_LABEL[slot]}`}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {showList && (
         <ul className="max-h-72 overflow-y-auto rounded-lg border border-border/80 bg-background">
           {visible.length === 0 ? (
             <li className="px-3 py-2 text-xs text-muted-foreground">
-              {loading ? "Buscando dirección…" : "Sin coincidencias"}
+              {searching ? "Buscando dirección…" : "Sin coincidencias"}
             </li>
           ) : (
             visible.map((place) => (

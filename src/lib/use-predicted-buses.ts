@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useLatest } from "@/lib/use-latest";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 import { BUS_LINES } from "@/lib/routes";
 import {
@@ -59,22 +60,42 @@ function pathFor(bus: LiveBus, line: BusLine | null, variant: RouteVariant | nul
   return null;
 }
 
+const SAME_SPOT_DEG = 4e-6;
+const MAX_PAUSE_MS = 2500;
+
+function sameSpot(a: LiveBus, b: LiveBus) {
+  return (
+    a.plate === b.plate &&
+    a.seenAt === b.seenAt &&
+    a.bearing === b.bearing &&
+    Math.abs(a.lat - b.lat) < SAME_SPOT_DEG &&
+    Math.abs(a.lng - b.lng) < SAME_SPOT_DEG
+  );
+}
+
+function tickInterval(count: number) {
+  if (count > 200) return 450;
+  if (count > 40) return 250;
+  return 66;
+}
+
 export function usePredictedBuses(
   buses: LiveBus[],
   line: BusLine | null,
-  variant: RouteVariant | null = null
+  variant: RouteVariant | null = null,
+  pausedRef?: { current: boolean }
 ) {
   const [predicted, setPredicted] = useState(buses);
-  const busesRef = useRef(buses);
-  const lineRef = useRef(line);
-  const variantRef = useRef(variant);
-  busesRef.current = buses;
-  lineRef.current = line;
-  variantRef.current = variant;
+  const busesRef = useLatest(buses);
+  const lineRef = useLatest(line);
+  const variantRef = useLatest(variant);
 
   const lineId = line?.id ?? null;
   const variantId = variant?.id ?? null;
-  const busesKey = buses.map((bus) => `${bus.plate}:${bus.seenAt}`).join("|");
+  const busesKey = useMemo(
+    () => buses.map((bus) => `${bus.plate}:${bus.seenAt}`).join("|"),
+    [buses]
+  );
 
   useEffect(() => {
     const project = () => {
@@ -98,15 +119,37 @@ export function usePredictedBuses(
       for (const plate of [...motions.keys()]) {
         if (!seen.has(plate)) motions.delete(plate);
       }
-      setPredicted(next);
+
+      // Buses that did not move keep their object, so their markers skip rendering.
+      setPredicted((prev) => {
+        const before = new Map(prev.map((bus) => [bus.plate, bus]));
+        let changed = prev.length !== next.length;
+        const merged = next.map((bus, index) => {
+          const old = before.get(bus.plate);
+          if (old && sameSpot(old, bus)) {
+            if (prev[index] !== old) changed = true;
+            return old;
+          }
+          changed = true;
+          return bus;
+        });
+        return changed ? merged : prev;
+      });
     };
 
     project();
     let frame = 0;
     let last = performance.now();
+    let pausedAt = 0;
     const tick = (time: number) => {
-      const interval = busesRef.current.length > 40 ? 160 : 50;
-      if (time - last >= interval) {
+      if (pausedRef?.current) {
+        pausedAt ||= time;
+      } else {
+        pausedAt = 0;
+      }
+      // A zoom that never reports its end must not freeze the buses for good.
+      const paused = pausedAt > 0 && time - pausedAt < MAX_PAUSE_MS;
+      if (!paused && time - last >= tickInterval(busesRef.current.length)) {
         last = time;
         project();
       }
@@ -114,7 +157,7 @@ export function usePredictedBuses(
     };
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
-  }, [busesKey, lineId, variantId]);
+  }, [busesKey, lineId, variantId, pausedRef, busesRef, lineRef, variantRef]);
 
   return predicted;
 }

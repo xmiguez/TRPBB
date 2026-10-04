@@ -63,6 +63,20 @@ export const MAP_STOPS: MapStop[] = index.stops.map((stop, stopIndex) => ({
 
 const serviceById = new Map(index.services.map((service) => [service.id, service]));
 
+const stopIndexById = new Map(index.stops.map((stop, stopIndex) => [stop[0], stopIndex]));
+
+/** Positions (in the planner's stop sequence) where `serviceId` calls at `stopId`. */
+export function visitsOfStop(serviceId: string, stopId: string) {
+  const service = serviceById.get(serviceId);
+  const target = stopIndexById.get(stopId);
+  if (!service || target === undefined) return [];
+  const visits: number[] = [];
+  service.stops.forEach((stopIndex, seq) => {
+    if (stopIndex === target) visits.push(seq);
+  });
+  return visits;
+}
+
 export function stopsForService(serviceId: string) {
   const service = serviceById.get(serviceId);
   if (!service) return [];

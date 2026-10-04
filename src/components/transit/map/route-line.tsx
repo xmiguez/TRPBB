@@ -1,0 +1,54 @@
+"use client";
+
+import { memo, useMemo } from "react";
+import { DomEvent, type LatLngExpression, type LeafletMouseEvent } from "leaflet";
+import { Polyline } from "react-leaflet";
+import { readableRouteColor } from "@/components/transit/map/helpers";
+
+function RouteLine({
+  positions,
+  color,
+  dark,
+}: {
+  positions: LatLngExpression[];
+  color: string;
+  dark: boolean;
+}) {
+  const stroke = readableRouteColor(color, dark);
+  const keepRoute = useMemo(
+    () => ({
+      click: (event: LeafletMouseEvent) => {
+        DomEvent.stopPropagation(event);
+      },
+    }),
+    []
+  );
+  const halo = useMemo(
+    () => ({
+      color: dark ? "#f4f4f5" : "#ffffff",
+      weight: 6,
+      opacity: dark ? 0.22 : 0.45,
+      lineJoin: "round" as const,
+      lineCap: "round" as const,
+    }),
+    [dark]
+  );
+  const line = useMemo(
+    () => ({
+      color: stroke,
+      weight: 3.5,
+      opacity: 0.82,
+      lineJoin: "round" as const,
+      lineCap: "round" as const,
+    }),
+    [stroke]
+  );
+  return (
+    <>
+      <Polyline positions={positions} pathOptions={halo} eventHandlers={keepRoute} />
+      <Polyline positions={positions} pathOptions={line} eventHandlers={keepRoute} />
+    </>
+  );
+}
+
+export const MemoRouteLine = memo(RouteLine);

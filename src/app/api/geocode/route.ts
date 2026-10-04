@@ -6,6 +6,7 @@ import {
   parseChileanAddress,
 } from "@/lib/geocode-address";
 import type { TripPlace } from "@/lib/plan-trip";
+import { clientKey, RateLimiter, SerialThrottle, TtlCache } from "@/lib/server-guards";
 
 type NominatimPlace = {
   place_id?: number;
@@ -50,6 +51,14 @@ function inBounds(lat: number, lng: number) {
   );
 }
 
+const cache = new TtlCache<TripPlace[]>(10 * 60_000, 400);
+const limiter = new RateLimiter(40, 60_000);
+// Nominatim's usage policy allows at most one request per second.
+const nominatimGate = new SerialThrottle(1_100);
+const CACHE_HEADERS = {
+  "Cache-Control": "public, s-maxage=600, stale-while-revalidate=3600",
+};
+
 async function searchNominatim(query: string): Promise<TripPlace[]> {
   const url = new URL("https://nominatim.openstreetmap.org/search");
   url.searchParams.set("q", query);
@@ -64,13 +73,16 @@ async function searchNominatim(query: string): Promise<TripPlace[]> {
   );
   url.searchParams.set("bounded", "0");
 
-  const response = await fetch(url, {
-    headers: {
-      Accept: "application/json",
-      "User-Agent": "TRPBB/0.1 (planificador Gran Concepcion)",
-    },
-    cache: "no-store",
-  });
+  const response = await nominatimGate.run(() =>
+    fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "TRPBB/0.1 (planificador Gran Concepcion)",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(6_000),
+    })
+  );
   if (!response.ok) return [];
 
   const payload = (await response.json()) as NominatimPlace[];
@@ -108,6 +120,17 @@ export async function GET(request: NextRequest) {
     return Response.json({ places: [] });
   }
 
+  const cacheKey = query.toLowerCase().replace(/\s+/g, " ");
+  const cached = cache.get(cacheKey);
+  if (cached) return Response.json({ places: cached }, { headers: CACHE_HEADERS });
+
+  if (!limiter.allow(clientKey(request))) {
+    return Response.json(
+      { places: [], error: "Demasiadas búsquedas, espera un momento" },
+      { status: 429, headers: { "Retry-After": "30" } }
+    );
+  }
+
   try {
     const parsed = parseChileanAddress(query);
     const overpass =
@@ -115,7 +138,7 @@ export async function GET(request: NextRequest) {
         ? Promise.race([
             geocodeStreetNumber(parsed),
             new Promise<TripPlace[]>((resolve) => {
-              setTimeout(() => resolve([]), 2500);
+              setTimeout(() => resolve([]), 6_000);
             }),
           ])
         : Promise.resolve([]);
@@ -133,7 +156,7 @@ export async function GET(request: NextRequest) {
       parsed.street && parsed.number
         ? exact[0] ??
           guessAddressFromStreets(
-            named.filter((place) => place.kind === "street" || place.kind === "address"),
+            named.filter((place) => place.kind !== "address"),
             parsed
           )
         : null;
@@ -142,10 +165,15 @@ export async function GET(request: NextRequest) {
       ? [guessed, ...named.filter((place) => place.kind !== "street")]
       : named;
 
-    return Response.json(
-      { places: places.slice(0, 8) },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    const result = places.slice(0, 8);
+    // A guess made without house-number data usually means the Overpass mirrors
+    // failed; do not pin it in any cache so the next search can do better.
+    const degraded = Boolean(parsed.street && parsed.number && exact.length === 0);
+    if (degraded) {
+      return Response.json({ places: result }, { headers: { "Cache-Control": "no-store" } });
+    }
+    if (result.length > 0) cache.set(cacheKey, result);
+    return Response.json({ places: result }, { headers: CACHE_HEADERS });
   } catch {
     return Response.json({ places: [] });
   }

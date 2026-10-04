@@ -12,7 +12,9 @@ import type { TripPlace, TripPlan } from "@/lib/plan-trip";
 import { metersBetween } from "@/lib/predict-bus";
 import { BUS_LINES, searchLines } from "@/lib/routes";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
+import { readTripFromSearch, tripUrl } from "@/lib/trip-url";
 import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 
 export function TransitShell() {
@@ -22,7 +24,16 @@ export function TransitShell() {
   const [selectedVariantId, setSelectedVariantId] = useState<string | null>(
     null
   );
-  const [panelOpen, setPanelOpen] = useState(true);
+  const isMobile = useMediaQuery("(max-width: 767px)");
+  const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
+  const panelOpen = panelChoice ?? !isMobile;
+  const setPanelOpen = useCallback(
+    (value: boolean | ((open: boolean) => boolean)) =>
+      setPanelChoice((choice) =>
+        typeof value === "function" ? value(choice ?? !isMobile) : value
+      ),
+    [isMobile]
+  );
   const [mode, setMode] = useState<"lines" | "plan">("lines");
   const [trip, setTrip] = useState<TripPlan | null>(null);
   const [origin, setOrigin] = useState<TripPlace | null>(null);
@@ -32,12 +43,33 @@ export function TransitShell() {
   const [cameraNonce, setCameraNonce] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
   const { inset: keyboardInset, mapRef } = useMobileViewport();
+  const urlSynced = useRef(false);
+
+  // A shared link carries the trip in the query string; read it once after mount
+  // so the server-rendered markup stays identical to the first client render.
+  useEffect(() => {
+    const shared = readTripFromSearch(window.location.search);
+    if (!shared) return;
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setMode("plan");
+    setOrigin(shared.origin);
+    setDestination(shared.destination);
+    setPanelChoice(true);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
 
   useEffect(() => {
-    if (window.matchMedia("(max-width: 767px)").matches) {
-      setPanelOpen(false);
+    // The first pass runs before the shared trip has been applied; skip it so the
+    // incoming query string is not wiped.
+    if (!urlSynced.current) {
+      urlSynced.current = true;
+      return;
     }
-  }, []);
+    const next = mode === "plan" ? tripUrl(window.location, origin, destination) : tripUrl(window.location, null, null);
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (next !== current) window.history.replaceState(null, "", next);
+  }, [destination, mode, origin]);
+
   const handleTripSelect = useCallback((plan: TripPlan | null, focusMap?: boolean) => {
     setTrip(plan);
     if (focusMap) setCameraNonce((nonce) => nonce + 1);
@@ -253,7 +285,7 @@ export function TransitShell() {
               : undefined
           }
           holdHint={mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
-          updatedAt={live.updatedAt}
+          liveOffline={live.offline}
           focusPlate={focusedPlate}
           cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}`}
         />

@@ -13,6 +13,7 @@ type HeldBus = {
 };
 
 const holds = new Map<string, Map<string, HeldBus>>();
+const NO_BUSES: LiveBus[] = [];
 
 function holdFor(key: string) {
   let hold = holds.get(key);
@@ -68,14 +69,12 @@ export function useLiveBuses(
   const [buses, setBuses] = useState<LiveBus[]>([]);
   const [status, setStatus] = useState<LiveBusStatus>("idle");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
+
+  const active = Boolean(route && direction);
 
   useEffect(() => {
-    if (!route || !direction) {
-      setBuses([]);
-      setStatus("idle");
-      setUpdatedAt(null);
-      return;
-    }
+    if (!route || !direction) return;
 
     const hold = holdFor(`${route}:${direction}`);
     let cancelled = false;
@@ -89,6 +88,7 @@ export function useLiveBuses(
       if (cancelled || mine !== seq) return;
 
       const failed = groups.every((group) => group == null);
+      setOffline(failed);
       const incoming = uniqueBuses(groups.flatMap((group) => group ?? []));
       if (failed && hold.size === 0) {
         setStatus(initial ? "error" : "live");
@@ -118,19 +118,20 @@ export function useLiveBuses(
     };
   }, [route, direction]);
 
-  return { buses, status, updatedAt };
+  if (!active) {
+    return { buses: NO_BUSES, status: "idle" as LiveBusStatus, updatedAt: null, offline: false };
+  }
+  return { buses, status, updatedAt, offline };
 }
 
 export function useAllLiveBuses(enabled: boolean) {
   const [buses, setBuses] = useState<LiveBus[]>([]);
   const [status, setStatus] = useState<LiveBusStatus>("idle");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    if (!enabled) {
-      setStatus("idle");
-      return;
-    }
+    if (!enabled) return;
 
     const hold = holdFor("fleet");
     let cancelled = false;
@@ -147,6 +148,7 @@ export function useAllLiveBuses(enabled: boolean) {
           updatedAt?: string;
         };
         if (cancelled || mine !== seq) return;
+        setOffline(false);
         const incoming = uniqueBuses(payload.buses ?? []);
         if (incoming.length === 0) {
           if (hold.size > 0) {
@@ -162,6 +164,7 @@ export function useAllLiveBuses(enabled: boolean) {
         setStatus("live");
       } catch {
         if (cancelled || mine !== seq) return;
+        setOffline(true);
         if (hold.size > 0) {
           setBuses([...hold.values()].map((item) => item.bus));
           setStatus("live");
@@ -182,5 +185,10 @@ export function useAllLiveBuses(enabled: boolean) {
     };
   }, [enabled]);
 
-  return { buses, status, updatedAt };
+  return {
+    buses,
+    status: enabled ? status : ("idle" as LiveBusStatus),
+    updatedAt,
+    offline: enabled && offline,
+  };
 }

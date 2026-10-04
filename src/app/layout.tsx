@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
+import { RegisterServiceWorker } from "@/components/register-service-worker";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -17,13 +19,14 @@ export const metadata: Metadata = {
   title: "TRPBB",
   description:
     "Consulta líneas, empresas y recorridos del transporte público en el Gran Concepción. ",
+  appleWebApp: { capable: true, title: "TRPBB", statusBarStyle: "black-translucent" },
+  icons: { apple: "/pwa-icon/180" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  themeColor: "#0f172a",
   viewportFit: "cover",
   interactiveWidget: "resizes-visual",
 };
@@ -45,6 +48,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         >
           {children}
         </ThemeProvider>
+        <RegisterServiceWorker />
+        <Analytics />
       </body>
     </html>
   );

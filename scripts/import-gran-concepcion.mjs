@@ -4,6 +4,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { packLines } from "./lib/line-codec.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const GTFS = path.join(ROOT, "data", "gtfs-concepcion");
@@ -279,7 +280,7 @@ const plannerServices = [...services.values()].map((service) => ({
 }));
 
 mkdirSync(path.dirname(OUT), { recursive: true });
-writeFileSync(OUT, `${JSON.stringify(lines)}\n`);
+writeFileSync(OUT, `${JSON.stringify(packLines(lines, 1.5))}\n`);
 writeFileSync(
   PLANNER_OUT,
   `${JSON.stringify({ stops: stopList, services: plannerServices })}\n`

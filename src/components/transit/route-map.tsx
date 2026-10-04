@@ -40,7 +40,7 @@ type RouteMapProps = {
   holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
   focusPlate?: string | null;
-  updatedAt?: string | null;
+  liveOffline?: boolean;
 };
 
 export function RouteMap(props: RouteMapProps) {
