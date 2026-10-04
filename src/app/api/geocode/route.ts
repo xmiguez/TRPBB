@@ -1,12 +1,17 @@
 import { NextRequest } from "next/server";
-
-const MIN_LAT = -37.28;
-const MAX_LAT = -36.42;
-const MIN_LNG = -73.28;
-const MAX_LNG = -72.65;
+import {
+  GEO_BOUNDS,
+  geocodeStreetNumber,
+  guessAddressFromStreets,
+  parseChileanAddress,
+} from "@/lib/geocode-address";
+import type { TripPlace } from "@/lib/plan-trip";
 
 type NominatimPlace = {
   place_id?: number;
+  class?: string;
+  type?: string;
+  addresstype?: string;
   display_name?: string;
   lat?: string;
   lon?: string;
@@ -36,12 +41,16 @@ function placeLabel(item: NominatimPlace) {
   return parts.filter(Boolean).join(", ");
 }
 
-export async function GET(request: NextRequest) {
-  const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
-  if (query.length < 3 || query.length > 80) {
-    return Response.json({ places: [] });
-  }
+function inBounds(lat: number, lng: number) {
+  return (
+    lat >= GEO_BOUNDS.minLat &&
+    lat <= GEO_BOUNDS.maxLat &&
+    lng >= GEO_BOUNDS.minLng &&
+    lng <= GEO_BOUNDS.maxLng
+  );
+}
 
+async function searchNominatim(query: string): Promise<TripPlace[]> {
   const url = new URL("https://nominatim.openstreetmap.org/search");
   url.searchParams.set("q", query);
   url.searchParams.set("format", "jsonv2");
@@ -49,34 +58,94 @@ export async function GET(request: NextRequest) {
   url.searchParams.set("countrycodes", "cl");
   url.searchParams.set("addressdetails", "1");
   url.searchParams.set("accept-language", "es");
-  url.searchParams.set("viewbox", `${MIN_LNG},${MAX_LAT},${MAX_LNG},${MIN_LAT}`);
+  url.searchParams.set(
+    "viewbox",
+    `${GEO_BOUNDS.minLng},${GEO_BOUNDS.maxLat},${GEO_BOUNDS.maxLng},${GEO_BOUNDS.minLat}`
+  );
   url.searchParams.set("bounded", "0");
 
+  const response = await fetch(url, {
+    headers: {
+      Accept: "application/json",
+      "User-Agent": "TRPBB/0.1 (planificador Gran Concepcion)",
+    },
+    cache: "no-store",
+  });
+  if (!response.ok) return [];
+
+  const payload = (await response.json()) as NominatimPlace[];
+  const seen = new Set<string>();
+  return payload.flatMap((item) => {
+    const lat = Number(item.lat);
+    const lng = Number(item.lon);
+    const label = placeLabel(item);
+    const key = label.toLowerCase();
+    const id = `place:${item.place_id ?? label}:${lat.toFixed(5)},${lng.toFixed(5)}`;
+    if (!label || seen.has(id) || seen.has(key) || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return [];
+    }
+    if (!inBounds(lat, lng)) return [];
+    seen.add(key);
+    seen.add(id);
+    const numbered = Boolean(item.address?.house_number);
+    const road = item.addresstype === "road" || item.class === "highway";
+    return [
+      {
+        id,
+        label,
+        lat,
+        lng,
+        kind: numbered ? "address" : road ? "street" : "place",
+        hint: numbered ? "Dirección" : road ? "Calle" : "Lugar",
+      } satisfies TripPlace,
+    ];
+  });
+}
+
+export async function GET(request: NextRequest) {
+  const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+  if (query.length < 3 || query.length > 120) {
+    return Response.json({ places: [] });
+  }
+
   try {
-    const response = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "ConcepcionTransit/0.1 (planificador local)",
-      },
-      cache: "no-store",
-    });
-    if (!response.ok) return Response.json({ places: [] });
+    const parsed = parseChileanAddress(query);
+    const overpass =
+      parsed.street && parsed.number
+        ? Promise.race([
+            geocodeStreetNumber(parsed),
+            new Promise<TripPlace[]>((resolve) => {
+              setTimeout(() => resolve([]), 2500);
+            }),
+          ])
+        : Promise.resolve([]);
 
-    const payload = (await response.json()) as NominatimPlace[];
+    const city = parsed.city ?? "Concepción";
+    const nominatimQuery =
+      parsed.street && parsed.number
+        ? `${parsed.street}, ${city}, Chile`
+        : parsed.city
+          ? `${query}, Chile`
+          : `${query}, Concepción, Chile`;
 
-    const seen = new Set<string>();
-    const places = payload.flatMap((item) => {
-      const lat = Number(item.lat);
-      const lng = Number(item.lon);
-      const label = placeLabel(item);
-      const key = label.toLowerCase();
-      if (!label || seen.has(key) || !Number.isFinite(lat) || !Number.isFinite(lng)) return [];
-      if (lat < MIN_LAT || lat > MAX_LAT || lng < MIN_LNG || lng > MAX_LNG) return [];
-      seen.add(key);
-      return [{ id: `place:${item.place_id ?? label}`, label, lat, lng }];
-    });
+    const [exact, named] = await Promise.all([overpass, searchNominatim(nominatimQuery)]);
+    const guessed =
+      parsed.street && parsed.number
+        ? exact[0] ??
+          guessAddressFromStreets(
+            named.filter((place) => place.kind === "street" || place.kind === "address"),
+            parsed
+          )
+        : null;
 
-    return Response.json({ places }, { headers: { "Cache-Control": "no-store" } });
+    const places = guessed
+      ? [guessed, ...named.filter((place) => place.kind !== "street")]
+      : named;
+
+    return Response.json(
+      { places: places.slice(0, 8) },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch {
     return Response.json({ places: [] });
   }

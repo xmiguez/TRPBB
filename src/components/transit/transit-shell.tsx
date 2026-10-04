@@ -9,8 +9,10 @@ import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripPlanner } from "@/components/transit/trip-planner";
 import type { TripPlace, TripPlan } from "@/lib/plan-trip";
+import { metersBetween } from "@/lib/predict-bus";
 import { BUS_LINES, searchLines } from "@/lib/routes";
-import { useLiveBuses } from "@/lib/use-live-buses";
+import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
+import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
 import { cn } from "@/lib/utils";
 
 export function TransitShell() {
@@ -44,6 +46,12 @@ export function TransitShell() {
   const filteredLines = useMemo(
     () => searchLines(query, lines),
     [lines, query]
+  );
+  const searchingPlates = looksLikePlate(query);
+  const fleet = useAllLiveBuses(searchingPlates);
+  const plateHits = useMemo(
+    () => (searchingPlates ? matchLivePlates(query, fleet.buses, lines) : []),
+    [fleet.buses, lines, query, searchingPlates]
   );
 
   const selectedLine =
@@ -95,31 +103,62 @@ export function TransitShell() {
   );
   const tripPins = useMemo(() => {
     if (mode !== "plan") return [];
-    const pins = [];
+    const pins: { lat: number; lng: number; label: string; color: string; mark: "letter" | "chip" }[] = [];
+    const close = (left?: { lat: number; lng: number } | null, right?: { lat: number; lng: number } | null) =>
+      Boolean(left && right && metersBetween(left, right) < 70);
+
+    if (trip) {
+      const first = trip.legs[0];
+      const last = trip.legs[trip.legs.length - 1];
+      const originAtStop = close(origin, first.board);
+      const destAtStop = close(destination, last.alight);
+
+      if (origin && !originAtStop) {
+        pins.push({ lat: origin.lat, lng: origin.lng, label: "A", color: "#0f766e", mark: "letter" });
+      }
+      pins.push({
+        ...first.board,
+        label: originAtStop ? "A · Sube" : "Sube",
+        color: first.color,
+        mark: "chip",
+      });
+      if (trip.legs.length > 1) {
+        pins.push({
+          ...first.alight,
+          label: "Cambio",
+          color: "#b45309",
+          mark: "chip",
+        });
+      }
+      pins.push({
+        ...last.alight,
+        label: destAtStop ? "B · Baja" : "Baja",
+        color: last.color,
+        mark: "chip",
+      });
+      if (destination && !destAtStop) {
+        pins.push({
+          lat: destination.lat,
+          lng: destination.lng,
+          label: "B",
+          color: "#9f1239",
+          mark: "letter",
+        });
+      }
+      return pins;
+    }
+
     if (origin) {
-      pins.push({ lat: origin.lat, lng: origin.lng, label: "Desde", color: "#0f766e" });
+      pins.push({ lat: origin.lat, lng: origin.lng, label: "A", color: "#0f766e", mark: "letter" });
     }
     if (destination) {
       pins.push({
         lat: destination.lat,
         lng: destination.lng,
-        label: "Hasta",
+        label: "B",
         color: "#9f1239",
+        mark: "letter",
       });
-    }
-    if (trip) {
-      const last = trip.legs[trip.legs.length - 1];
-      pins.push(
-        { ...trip.legs[0].board, label: "Sube", color: "#0f766e" },
-        { ...last.alight, label: "Baja", color: "#9f1239" }
-      );
-      if (trip.legs.length > 1) {
-        pins.splice(pins.length - 1, 0, {
-          ...trip.legs[0].alight,
-          label: "Transbordo",
-          color: "#b45309",
-        });
-      }
     }
     return pins;
   }, [destination, mode, origin, trip]);
@@ -352,7 +391,7 @@ export function TransitShell() {
           <>
             <div className="shrink-0 px-3 pb-2">
               <RouteSearch
-                resultCount={filteredLines.length}
+                resultCount={filteredLines.length + plateHits.length}
                 query={query}
                 onQueryChange={handleQueryChange}
                 onFocus={() => setPanelOpen(true)}
@@ -361,8 +400,10 @@ export function TransitShell() {
 
             <div className={cn("min-h-0 flex-1", mobileDetail && "max-md:hidden")}>
               <RouteList
-                key={searching ? "search" : "all"}
-                lines={searching ? filteredLines : lines}
+                key={query.trim() ? "search" : "all"}
+                lines={query.trim() ? filteredLines : lines}
+                plateHits={query.trim() ? plateHits : []}
+                pending={searchingPlates && fleet.status === "loading"}
                 selectedLineId={selectedLineId}
                 onSelectLine={handleSelectLine}
               />
@@ -375,19 +416,6 @@ export function TransitShell() {
                   searching && "max-md:hidden"
                 )}
               >
-                <button
-                  type="button"
-                  className="shrink-0 px-3 pb-1 text-left text-[12px] text-muted-foreground md:hidden"
-                  onClick={() => {
-                    startTransition(() => {
-                      setSelectedLineId(null);
-                      setSelectedVariantId(null);
-                      setFocusedPlate(null);
-                    });
-                  }}
-                >
-                  Todas las líneas
-                </button>
                 <RouteDetail
                   key={`${selectedLine.id}-${resolvedVariantId}`}
                   line={selectedLine}
@@ -396,6 +424,13 @@ export function TransitShell() {
                     startTransition(() => {
                       setFocusedPlate(null);
                       setSelectedVariantId(variantId);
+                    });
+                  }}
+                  onClose={() => {
+                    startTransition(() => {
+                      setSelectedLineId(null);
+                      setSelectedVariantId(null);
+                      setFocusedPlate(null);
                     });
                   }}
                   buses={variantBuses}

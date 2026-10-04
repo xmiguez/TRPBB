@@ -1,15 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, LocateFixed, MapPin, MousePointer2, X } from "lucide-react";
+import { ArrowRight, LocateFixed, MousePointer2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
+  estimatePlanTimes,
   metersUntilBoard,
   planTrips,
   searchStops,
+  type PlanTimes,
   type TripPlace,
   type TripPlan,
 } from "@/lib/plan-trip";
+import { formatParsedAddress, parseChileanAddress } from "@/lib/geocode-address";
 import type { LiveBus } from "@/lib/types";
 import { operatorForLine } from "@/lib/operators";
 import { cn } from "@/lib/utils";
@@ -45,16 +48,23 @@ export function TripPlanner({
     [origin, destination]
   );
   const arrivals = useApproachingBuses(plans);
+  const timings = useMemo(() => {
+    const next: Record<string, PlanTimes> = {};
+    for (const plan of plans) {
+      next[plan.id] = arrivals.byPlan[plan.id] ?? estimatePlanTimes(plan, null);
+    }
+    return next;
+  }, [arrivals.byPlan, plans]);
   const ranked = useMemo(() => {
     return [...plans].sort((left, right) => {
-      const leftMeters = arrivals.byPlan[left.id]?.meters;
-      const rightMeters = arrivals.byPlan[right.id]?.meters;
-      if (leftMeters == null && rightMeters == null) return 0;
-      if (leftMeters == null) return 1;
-      if (rightMeters == null) return -1;
-      return leftMeters - rightMeters;
+      const leftTime = timings[left.id]?.destSeconds;
+      const rightTime = timings[right.id]?.destSeconds;
+      if (leftTime == null && rightTime == null) return 0;
+      if (leftTime == null) return 1;
+      if (rightTime == null) return -1;
+      return leftTime - rightTime;
     });
-  }, [arrivals.byPlan, plans]);
+  }, [plans, timings]);
   const followNearest = useRef(true);
   const searchKey = `${origin?.id ?? ""}|${destination?.id ?? ""}`;
 
@@ -96,8 +106,27 @@ export function TripPlanner({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-2 border-b border-border/40 px-3 py-2">
-        {(origin || destination) && (
-          <div className="flex justify-end">
+        <PlaceField
+          letter="A"
+          color="#0f766e"
+          label="Desde"
+          placeholder="Ej. Las Heras 1750"
+          selected={origin}
+          picking={pickTarget === "origin"}
+          onPick={() => onPickTarget(pickTarget === "origin" ? null : "origin")}
+          onSelect={onOrigin}
+        />
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={useMyLocation}
+            disabled={locating}
+            className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60"
+          >
+            <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
+            Mi ubicación
+          </button>
+          {(origin || destination) && (
             <button
               type="button"
               onClick={() => {
@@ -106,36 +135,20 @@ export function TripPlanner({
                 onPickTarget(null);
                 onSelect(null);
               }}
-              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+              className="text-[11px] text-muted-foreground/70 transition-colors hover:text-muted-foreground"
             >
-              <X className="size-3" />
               Limpiar
             </button>
-          </div>
-        )}
-        <PlaceField
-          label="Desde"
-          placeholder="Origen"
-          selected={origin}
-          picking={pickTarget === "origin"}
-          onPick={() => onPickTarget(pickTarget === "origin" ? null : "origin")}
-          onSelect={onOrigin}
-        />
-        <button
-          type="button"
-          onClick={useMyLocation}
-          disabled={locating}
-          className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60"
-        >
-          <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
-          Mi ubicación
-        </button>
+          )}
+        </div>
         {locationError && (
           <p className="text-[11px] text-muted-foreground">{locationError}</p>
         )}
         <PlaceField
+          letter="B"
+          color="#9f1239"
           label="Hasta"
-          placeholder="Destino"
+          placeholder="Ej. Collao 1234"
           selected={destination}
           picking={pickTarget === "destination"}
           onPick={() => onPickTarget(pickTarget === "destination" ? null : "destination")}
@@ -170,7 +183,7 @@ export function TripPlanner({
                       : "hover:bg-muted/40"
                   )}
                 >
-                  <PlanSummary plan={plan} arrival={arrivals.byPlan[plan.id]} />
+                  <PlanSummary plan={plan} arrival={timings[plan.id]} />
                 </button>
               </li>
             ))}
@@ -186,9 +199,10 @@ function PlanSummary({
   arrival,
 }: {
   plan: TripPlan;
-  arrival?: { plate: string; meters: number };
+  arrival?: PlanTimes;
 }) {
   const [first, second] = plan.legs;
+  const alight = second ?? first;
   return (
     <span className="block">
       <span className="flex items-center gap-1.5 text-sm font-medium">
@@ -215,34 +229,91 @@ function PlanSummary({
           {second ? second.headsign : first.headsign}
         </span>
       </span>
-      <span className="mt-1.5 block text-xs leading-relaxed text-muted-foreground">
-        Sube en {first.boardName}.{" "}
-        {second
-          ? `Transbordo en ${first.alightName}. Baja en ${second.alightName}.`
-          : `Baja en ${first.alightName}.`}
+      <span className="mt-1.5 flex flex-col gap-0.5">
+        <PlanStep color={first.color} label="Sube" name={first.boardName} />
+        {second && (
+          <PlanStep color="#b45309" label="Cambio" name={first.alightName} />
+        )}
+        <PlanStep color={alight.color} label="Baja" name={alight.alightName} />
       </span>
       <span className="mt-1 block text-[11px] text-muted-foreground">
         {plan.legs.reduce((total, leg) => total + leg.stopCount, 0)} paradas
         {plan.walkMeters > 0 ? ` · ${plan.walkMeters} m a pie` : ""}
-        {arrival ? ` · ${arrival.plate} a ${formatApproach(arrival.meters)} de pasar` : ""}
+        {arrival
+          ? arrival.waitSeconds != null
+            ? ` · próxima ${formatWait(arrival.waitSeconds)} · ${formatClock(arrival.destSeconds)}`
+            : ` · ${formatClock(arrival.destSeconds)}`
+          : ""}
       </span>
+    </span>
+  );
+}
+
+function PlanStep({
+  color,
+  label,
+  name,
+}: {
+  color: string;
+  label: string;
+  name: string;
+}) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-2 text-[12px] leading-snug">
+      <span
+        className="w-[3.25rem] shrink-0 text-[10px] font-semibold tracking-wide"
+        style={{ color }}
+      >
+        {label}
+      </span>
+      <span className="min-w-0 truncate text-muted-foreground">{name}</span>
     </span>
   );
 }
 
 const REFRESH_MS = 15_000;
 
-function formatApproach(meters: number) {
-  if (meters < 80) return "menos de 80 m";
-  if (meters < 1000) return `${Math.round(meters / 10) * 10} m`;
-  return `${(meters / 1000).toFixed(1).replace(".", ",")} km`;
+function formatWait(seconds: number) {
+  const minutes = Math.max(0, Math.round(seconds / 60));
+  if (minutes < 1) return "ahora";
+  if (minutes === 1) return "1 min";
+  return `${minutes} min`;
+}
+
+function formatClock(fromNowSeconds: number) {
+  const at = new Date(Date.now() + fromNowSeconds * 1000);
+  return at.toLocaleTimeString("es-CL", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function nearestBus(
+  buses: LiveBus[],
+  serviceId: string,
+  boardIndex: number
+) {
+  let best: { plate: string; meters: number; seenAt: string } | null = null;
+  for (const bus of buses) {
+    const remaining = metersUntilBoard(serviceId, boardIndex, bus);
+    if (remaining == null) continue;
+    if (!best || remaining < best.meters) {
+      best = { plate: bus.plate, meters: remaining, seenAt: bus.seenAt };
+    }
+  }
+  return best;
 }
 
 function useApproachingBuses(plans: TripPlan[]) {
-  const [byPlan, setByPlan] = useState<Record<string, { plate: string; meters: number }>>({});
+  const [byPlan, setByPlan] = useState<Record<string, PlanTimes>>({});
   const [ready, setReady] = useState(false);
   const key = plans
-    .map((plan) => `${plan.id}:${plan.legs[0]?.serviceId}:${plan.legs[0]?.boardIndex}`)
+    .map((plan) =>
+      plan.legs
+        .map((leg) => `${plan.id}:${leg.serviceId}:${leg.boardIndex}`)
+        .join(",")
+    )
     .join("|");
   const plansRef = useRef(plans);
   plansRef.current = plans;
@@ -259,12 +330,13 @@ function useApproachingBuses(plans: TripPlan[]) {
     setReady(false);
     const services = new Map<string, { code: string; direction: "I" | "R" }>();
     for (const plan of current) {
-      const leg = plan.legs[0];
-      if (!leg || services.has(leg.serviceId)) continue;
-      services.set(leg.serviceId, {
-        code: leg.code,
-        direction: leg.serviceId.endsWith("-R") ? "R" : "I",
-      });
+      for (const leg of plan.legs) {
+        if (services.has(leg.serviceId)) continue;
+        services.set(leg.serviceId, {
+          code: leg.code,
+          direction: leg.serviceId.endsWith("-R") ? "R" : "I",
+        });
+      }
     }
     const targets = [...services.entries()];
 
@@ -292,17 +364,20 @@ function useApproachingBuses(plans: TripPlan[]) {
       await Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()));
       if (cancelled) return;
 
-      const next: Record<string, { plate: string; meters: number }> = {};
+      const next: Record<string, PlanTimes> = {};
+      const now = Date.now();
       for (const plan of current) {
-        const leg = plan.legs[0];
-        if (!leg) continue;
-        let best: { plate: string; meters: number } | null = null;
-        for (const bus of buses.get(leg.serviceId) ?? []) {
-          const remaining = metersUntilBoard(leg.serviceId, leg.boardIndex, bus);
-          if (remaining == null) continue;
-          if (!best || remaining < best.meters) best = { plate: bus.plate, meters: remaining };
-        }
-        if (best) next[plan.id] = best;
+        const first = plan.legs[0];
+        const second = plan.legs[1];
+        if (!first) continue;
+        next[plan.id] = estimatePlanTimes(
+          plan,
+          nearestBus(buses.get(first.serviceId) ?? [], first.serviceId, first.boardIndex),
+          second
+            ? nearestBus(buses.get(second.serviceId) ?? [], second.serviceId, second.boardIndex)
+            : null,
+          now
+        );
       }
       setByPlan(next);
       setReady(true);
@@ -323,6 +398,8 @@ function useApproachingBuses(plans: TripPlan[]) {
 }
 
 function PlaceField({
+  letter,
+  color,
   label,
   placeholder,
   selected,
@@ -330,6 +407,8 @@ function PlaceField({
   onPick,
   onSelect,
 }: {
+  letter: "A" | "B";
+  color: string;
   label: string;
   placeholder: string;
   selected: TripPlace | null;
@@ -340,6 +419,8 @@ function PlaceField({
   const [query, setQuery] = useState(selected?.label ?? "");
   const [open, setOpen] = useState(false);
   const [addresses, setAddresses] = useState<TripPlace[]>([]);
+  const [loading, setLoading] = useState(false);
+  const pendingAddress = useRef(false);
 
   useEffect(() => {
     setQuery(selected?.label ?? "");
@@ -351,39 +432,113 @@ function PlaceField({
     const trimmed = query.trim();
     if (trimmed.length < 3) {
       setAddresses([]);
+      setLoading(false);
       return;
     }
 
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
+      setLoading(true);
       try {
-        const response = await fetch(`/api/geocode?q=${encodeURIComponent(trimmed)}`);
+        const response = await fetch(`/api/geocode?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
         if (!response.ok) return;
         const data = (await response.json()) as { places: TripPlace[] };
         setAddresses(data.places ?? []);
       } catch {
+        if (controller.signal.aborted) return;
         setAddresses([]);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-    }, 350);
+    }, 280);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
   }, [query, selected]);
 
-  const stops = searchStops(query, 5);
-  const streets = addresses
-    .filter((place) => !stops.some((stop) => stop.label === place.label))
-    .slice(0, 6);
-  const suggestions = [...stops, ...streets];
+  const parsed = parseChileanAddress(query);
+  const typedLabel = formatParsedAddress(parsed);
+  const stops = searchStops(query, 5).map((place) => ({
+    ...place,
+    kind: "stop" as const,
+    hint: "Paradero",
+  }));
+  const geocoded = addresses.find((place) => place.kind === "address") ?? null;
+  const typedAddress: TripPlace | null = typedLabel
+    ? {
+        id: geocoded?.id ?? `typed:${typedLabel}`,
+        label: geocoded?.label ?? typedLabel,
+        lat: geocoded?.lat ?? 0,
+        lng: geocoded?.lng ?? 0,
+        kind: "address",
+        hint: geocoded ? "Dirección" : loading ? "Buscando en el mapa…" : "Dirección",
+      }
+    : null;
+
+  const suggestions: TripPlace[] = [];
+  const seenIds = new Set<string>();
+  const addSuggestion = (place: TripPlace) => {
+    if (seenIds.has(place.id)) return;
+    seenIds.add(place.id);
+    suggestions.push(place);
+  };
+  if (typedAddress) addSuggestion(typedAddress);
+  for (const stop of stops) addSuggestion(stop);
+  for (const place of addresses) {
+    if (place.kind === "street") continue;
+    if (typedAddress && place.kind === "address") continue;
+    addSuggestion(place);
+  }
+  const visible = suggestions.slice(0, 8);
+
+  const pick = (place: TripPlace) => {
+    if (place.kind === "address" && (!place.lat || !place.lng)) {
+      if (geocoded) {
+        pendingAddress.current = false;
+        setQuery(geocoded.label);
+        setOpen(false);
+        onSelect(geocoded);
+        return;
+      }
+      pendingAddress.current = true;
+      return;
+    }
+    pendingAddress.current = false;
+    setQuery(place.label);
+    setOpen(false);
+    onSelect(place);
+  };
+
+  useEffect(() => {
+    if (!pendingAddress.current || !geocoded) return;
+    pendingAddress.current = false;
+    setQuery(geocoded.label);
+    setOpen(false);
+    onSelect(geocoded);
+  }, [geocoded, onSelect]);
 
   return (
     <div className="space-y-1">
+      <div className="flex items-center gap-1.5 px-0.5">
+        <span
+          className="flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
+          style={{ backgroundColor: color }}
+        >
+          {letter}
+        </span>
+        <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
+      </div>
       <div className="flex gap-1.5">
         <div className="relative min-w-0 flex-1">
-          <MapPin className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             placeholder={placeholder}
             aria-label={label}
-            className="h-10 border-border/50 bg-muted/40 pl-7 text-base shadow-none md:text-sm"
+            className="h-10 border-border/50 bg-muted/40 px-3 text-base shadow-none md:text-sm"
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
@@ -394,6 +549,11 @@ function PlaceField({
               if (selected) onSelect(null);
             }}
             onFocus={() => setOpen(true)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || visible.length === 0) return;
+              event.preventDefault();
+              pick(visible[0]);
+            }}
           />
         </div>
         <button
@@ -415,21 +575,24 @@ function PlaceField({
       </div>
       {open && query.trim().length >= 2 && (
         <ul className="max-h-72 overflow-y-auto rounded-lg border border-border/80 bg-background">
-          {suggestions.length === 0 ? (
-            <li className="px-3 py-2 text-xs text-muted-foreground">Sin coincidencias</li>
+          {visible.length === 0 ? (
+            <li className="px-3 py-2 text-xs text-muted-foreground">
+              {loading ? "Buscando dirección…" : "Sin coincidencias"}
+            </li>
           ) : (
-            suggestions.map((place) => (
+            visible.map((place) => (
               <li key={place.id}>
                 <button
                   type="button"
-                  className="w-full truncate px-3 py-2 text-left text-sm transition-colors duration-200 hover:bg-muted"
-                  onClick={() => {
-                    setQuery(place.label);
-                    setOpen(false);
-                    onSelect(place);
-                  }}
+                  className="w-full px-3 py-2 text-left transition-colors duration-200 hover:bg-muted"
+                  onClick={() => pick(place)}
                 >
-                  {place.label}
+                  <span className="block truncate text-sm">{place.label}</span>
+                  {place.hint && (
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {place.hint}
+                    </span>
+                  )}
                 </button>
               </li>
             ))

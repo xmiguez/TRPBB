@@ -1,5 +1,6 @@
 "use client";
 
+import { X } from "lucide-react";
 import type { BusLine, LiveBus, LiveBusStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -7,6 +8,7 @@ type RouteDetailProps = {
   line: BusLine;
   selectedVariantId: string;
   onSelectVariant: (variantId: string) => void;
+  onClose?: () => void;
   buses: LiveBus[];
   liveStatus: LiveBusStatus;
   className?: string;
@@ -16,6 +18,7 @@ export function RouteDetail({
   line,
   selectedVariantId,
   onSelectVariant,
+  onClose,
   buses,
   liveStatus,
   className,
@@ -42,25 +45,37 @@ export function RouteDetail({
               · {variant.destination}
             </span>
           </h2>
-          {line.variants.length > 1 && (
-            <div className="flex shrink-0 gap-0.5">
-              {line.variants.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectVariant(item.id)}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors",
-                    item.id === variant.id
-                      ? "bg-foreground text-background"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {item.id.endsWith("-R") ? "Vuelta" : "Ida"}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="flex shrink-0 items-center gap-0.5">
+            {line.variants.length > 1 && (
+              <div className="flex gap-0.5">
+                {line.variants.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectVariant(item.id)}
+                    className={cn(
+                      "rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                      item.id === variant.id
+                        ? "bg-foreground text-background"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {item.id.endsWith("-R") ? "Vuelta" : "Ida"}
+                  </button>
+                ))}
+              </div>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Cerrar recorrido"
+                className="rounded p-0.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
         </div>
         {variant.schedule && (
           <p className="truncate text-[11px] text-muted-foreground">

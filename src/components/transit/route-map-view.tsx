@@ -14,7 +14,7 @@ import {
   type Map as LeafletMap,
 } from "leaflet";
 import { divIcon } from "leaflet";
-import { Bus, LocateFixed, MapPin } from "lucide-react";
+import { Bus, LocateFixed, X } from "lucide-react";
 import {
   MapContainer,
   Marker,
@@ -88,18 +88,21 @@ export function RouteMapView({
   const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
   const [showAllBuses, setShowAllBuses] = useState(false);
   const fleet = useAllLiveBuses(showAllBuses);
-  const fleetMode = showAllBuses && (fleet.status === "live" || fleet.buses.length > 0);
+  const fleetMode =
+    showAllBuses &&
+    !focusPlate &&
+    (fleet.status === "live" || fleet.buses.length > 0);
   const mapBuses = useMemo(() => {
-    if (fleetMode) return fleet.buses;
-    if (!focusPlate) return buses;
-    const fromLive = buses.filter((bus) => bus.plate === focusPlate);
-    if (fromLive.length > 0) return fromLive;
-    return fleet.buses.filter((bus) => bus.plate === focusPlate);
-  }, [buses, fleet.buses, fleetMode, focusPlate]);
-  const predictedBuses = usePredictedBuses(mapBuses, line, variant);
-  const focusedBus = focusPlate
-    ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)
-    : null;
+    if (focusPlate) {
+      const fromLive = buses.filter((bus) => bus.plate === focusPlate);
+      if (fromLive.length > 0) return fromLive;
+      return fleet.buses.filter((bus) => bus.plate === focusPlate);
+    }
+    if (showAllBuses && (fleet.status === "live" || fleet.buses.length > 0)) {
+      return fleet.buses;
+    }
+    return buses;
+  }, [buses, fleet.buses, fleet.status, focusPlate, showAllBuses]);
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
   const [tracking, setTracking] = useState(false);
   const [followUser, setFollowUser] = useState(false);
@@ -114,17 +117,12 @@ export function RouteMapView({
   const coarsePointer = useCoarsePointer();
   const pickSnap = coarsePointer ? 150 : 80;
 
-  useEffect(() => {
-    if (focusPlate) setShowAllBuses(false);
-  }, [focusPlate]);
-
   const openBusRoute = useCallback(
     (bus: LiveBus) => {
       const lineId = bus.lineId ?? line?.id;
       const variantId =
         bus.code && bus.direction ? `${bus.code}-${bus.direction}` : variant?.id;
       if (!lineId || !variantId) return;
-      setShowAllBuses(false);
       onSelectLine?.(lineId, variantId, bus.plate);
     },
     [line?.id, onSelectLine, variant?.id]
@@ -302,7 +300,16 @@ export function RouteMapView({
           onUserMove={() => setFollowUser(false)}
         />
         <UserLocationLayer location={userLocation} />
-        <FocusBus plate={focusPlate} bus={focusedBus} />
+        <LiveBusLayer
+          buses={mapBuses}
+          line={line}
+          variant={variant}
+          fleetMode={fleetMode}
+          color={color}
+          dark={darkMap}
+          focusPlate={focusPlate}
+          onOpen={openBusRoute}
+        />
         {tripLines.length === 0 && positions.length > 1 && (
           <MemoRouteLine positions={positions} color={color} dark={darkMap} />
         )}
@@ -316,10 +323,10 @@ export function RouteMapView({
         ))}
         {tripPins.map((pin) => (
           <Marker
-            key={`${pin.label}-${pin.lat}`}
+            key={`${pin.mark}-${pin.label}-${pin.lat}-${pin.lng}`}
             position={[pin.lat, pin.lng]}
-            icon={pinIcon(pin.label, pin.color)}
-            zIndexOffset={800}
+            icon={pinIcon(pin.label, pin.color, pin.mark ?? "chip")}
+            zIndexOffset={pin.mark === "letter" ? 820 : 860}
           />
         ))}
         <StopLayer
@@ -329,58 +336,34 @@ export function RouteMapView({
           onSelect={chooseStop}
           dark={darkMap}
         />
-        {predictedBuses.map((bus) => (
-          <Marker
-            key={bus.plate}
-            position={[bus.lat, bus.lng]}
-            icon={
-              fleetMode
-                ? fleetBusIcon(bus)
-                : busMarkerIcon(bus, readableRouteColor(bus.color ?? color, darkMap))
-            }
-            zIndexOffset={900}
-          >
-            <Popup>
-              <button
-                type="button"
-                className="block text-left"
-                onClick={() => openBusRoute(bus)}
-              >
-                <span className="text-sm font-medium">
-                  {bus.code ?? line?.code} · {bus.plate}
-                </span>
-                {(bus.operator ?? line?.operator) && (
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {bus.operator ?? line?.operator}
-                  </span>
-                )}
-                <span className="mt-1 block text-xs text-muted-foreground">
-                  {focusPlate === bus.plate ? "Siguiendo esta micro" : "Ver recorrido"}
-                </span>
-              </button>
-            </Popup>
-          </Marker>
-        ))}
       </MapContainer>
 
       {pickTarget && (
         <>
           {coarsePointer && (
             <div className="pointer-events-none absolute top-1/2 left-1/2 z-[550] -translate-x-1/2 -translate-y-full">
-              <MapPin
-                className="size-10 drop-shadow-md"
-                strokeWidth={2.2}
-                style={{
-                  color: pickTarget === "origin" ? "#0f766e" : "#9f1239",
-                  fill: pickTarget === "origin" ? "#0f766e" : "#9f1239",
-                }}
-              />
+              <div className="flex flex-col items-center">
+                <span
+                  className="flex size-7 items-center justify-center rounded-full border-2 border-white text-[12px] font-bold text-white shadow-md"
+                  style={{
+                    backgroundColor: pickTarget === "origin" ? "#0f766e" : "#9f1239",
+                  }}
+                >
+                  {pickTarget === "origin" ? "A" : "B"}
+                </span>
+                <span
+                  className="h-0 w-0 border-x-[6px] border-x-transparent border-t-[8px]"
+                  style={{
+                    borderTopColor: pickTarget === "origin" ? "#0f766e" : "#9f1239",
+                  }}
+                />
+              </div>
             </div>
           )}
           <div className="absolute inset-x-3 bottom-[calc(7.75rem+env(safe-area-inset-bottom))] z-[550] flex flex-col items-stretch gap-2 md:inset-x-auto md:right-3 md:bottom-3 md:w-[18rem]">
             <div className="rounded-2xl border border-border/50 bg-background/90 px-3 py-3 shadow-sm backdrop-blur-xl">
               <p className="text-sm font-medium">
-                {pickTarget === "origin" ? "Origen" : "Destino"}
+                {pickTarget === "origin" ? "A · Desde" : "B · Hasta"}
               </p>
               <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
                 {coarsePointer
@@ -414,13 +397,25 @@ export function RouteMapView({
         </>
       )}
       {(mapStatus || holdHint) && !selectedStop && !pickTarget && (
-        <div className="pointer-events-none absolute right-3 top-3 z-[500] rounded-full border border-border/40 bg-background/70 px-3 py-1 text-[11px] text-muted-foreground backdrop-blur-xl">
-          {mapStatus && <span className="text-foreground">{mapStatus}</span>}
-          {holdHint && (
-            <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
-              Mantén pulsado para marcar{" "}
-              {holdHint === "origin" ? "el origen" : "el destino"}
-            </span>
+        <div className="absolute right-3 top-3 z-[500] flex items-center gap-1 rounded-full border border-border/40 bg-background/70 py-1 pr-1 pl-3 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl">
+          <span className="pointer-events-none">
+            {mapStatus && <span className="text-foreground">{mapStatus}</span>}
+            {holdHint && (
+              <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
+                Mantén pulsado para marcar{" "}
+                {holdHint === "origin" ? "Desde (A)" : "Hasta (B)"}
+              </span>
+            )}
+          </span>
+          {onClearLine && (line || focusPlate) && !fleetMode && (
+            <button
+              type="button"
+              onClick={onClearLine}
+              aria-label="Cerrar recorrido"
+              className="rounded-full p-0.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+            >
+              <X className="size-3" />
+            </button>
           )}
         </div>
       )}
@@ -767,31 +762,34 @@ function StopLayer({
       const tint = colorRef.current;
       if (chosen) {
         return {
-          radius: close ? 6 : 5,
+          radius: close ? 6.5 : 5.5,
           color: darkRef.current ? "#fafafa" : "#ffffff",
-          weight: 1.25,
+          weight: 1.5,
           fillColor: tint,
-          fillOpacity: 0.95,
+          fillOpacity: 0.98,
+          pane: "markerPane",
           bubblingMouseEvents: false as const,
         };
       }
       if (kind === "endpoint") {
         return {
-          radius: close ? 5 : 4,
-          color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.7)",
-          weight: 1,
+          radius: close ? 5.5 : 4.5,
+          color: darkRef.current ? "rgba(10,10,10,0.5)" : "rgba(255,255,255,0.9)",
+          weight: 1.5,
           fillColor: tint,
-          fillOpacity: 0.88,
+          fillOpacity: 0.95,
+          pane: "markerPane",
           bubblingMouseEvents: false as const,
         };
       }
       if (kind === "route") {
         return {
-          radius: close ? 3.2 : 2.4,
-          weight: 0,
-          color: tint,
+          radius: close ? 4.2 : 3.4,
+          color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
+          weight: 1.25,
           fillColor: tint,
-          fillOpacity: 0.62,
+          fillOpacity: 0.92,
+          pane: "markerPane",
           bubblingMouseEvents: false as const,
         };
       }
@@ -1051,6 +1049,93 @@ function MapFrame({
   return null;
 }
 
+function LiveBusLayer({
+  buses,
+  line,
+  variant,
+  fleetMode,
+  color,
+  dark,
+  focusPlate,
+  onOpen,
+}: {
+  buses: LiveBus[];
+  line: BusLine | null;
+  variant: RouteVariant | null;
+  fleetMode: boolean;
+  color: string;
+  dark: boolean;
+  focusPlate: string | null;
+  onOpen: (bus: LiveBus) => void;
+}) {
+  const predictedBuses = usePredictedBuses(buses, line, variant);
+  const focusedBus = focusPlate
+    ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)
+    : null;
+
+  return (
+    <>
+      <FocusBus plate={focusPlate} bus={focusedBus} />
+      {predictedBuses.map((bus) => (
+        <LiveBusMarker
+          key={bus.plate}
+          bus={bus}
+          fleetMode={fleetMode}
+          color={readableRouteColor(bus.color ?? color, dark)}
+          lineCode={line?.code}
+          lineOperator={line?.operator}
+          following={focusPlate === bus.plate}
+          onOpen={onOpen}
+        />
+      ))}
+    </>
+  );
+}
+
+const LiveBusMarker = memo(function LiveBusMarker({
+  bus,
+  fleetMode,
+  color,
+  lineCode,
+  lineOperator,
+  following,
+  onOpen,
+}: {
+  bus: LiveBus;
+  fleetMode: boolean;
+  color: string;
+  lineCode?: string;
+  lineOperator?: string;
+  following: boolean;
+  onOpen: (bus: LiveBus) => void;
+}) {
+  const bearing = Math.round((bus.bearing || 0) / 8) * 8;
+  const icon = useMemo(() => {
+    const marker = { ...bus, bearing };
+    return fleetMode ? fleetBusIcon(marker) : busMarkerIcon(marker, color);
+  }, [bearing, bus.code, bus.color, bus.plate, color, fleetMode]);
+
+  return (
+    <Marker position={[bus.lat, bus.lng]} icon={icon} zIndexOffset={900}>
+      <Popup>
+        <button type="button" className="block text-left" onClick={() => onOpen(bus)}>
+          <span className="text-sm font-medium">
+            {bus.code ?? lineCode} · {bus.plate}
+          </span>
+          {(bus.operator ?? lineOperator) && (
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              {bus.operator ?? lineOperator}
+            </span>
+          )}
+          <span className="mt-1 block text-xs text-muted-foreground">
+            {following ? "Siguiendo esta micro" : "Ver recorrido"}
+          </span>
+        </button>
+      </Popup>
+    </Marker>
+  );
+});
+
 function FocusBus({
   plate,
   bus,
@@ -1217,24 +1302,33 @@ function FocusUser({
   return null;
 }
 
-function pinIcon(label: string, color: string) {
+function pinIcon(label: string, color: string, mark: "letter" | "chip" = "chip") {
+  if (mark === "letter") {
+    return divIcon({
+      className: "live-bus-icon",
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+      html: `<div style="display:flex;width:22px;height:22px;align-items:center;justify-content:center;border-radius:999px;border:2px solid #fff;background:${color};color:#fff;font:700 11px/1 ui-sans-serif,system-ui,sans-serif;box-shadow:0 1px 4px rgba(15,23,42,.4)">${label}</div>`,
+    });
+  }
+  const width = Math.max(36, 14 + label.length * 6.4);
   return divIcon({
     className: "live-bus-icon",
-    iconSize: [72, 24],
-    iconAnchor: [36, 12],
-    html: `<div style="display:flex;align-items:center;height:24px;padding:0 8px;border-radius:999px;background:${color};color:#fff;font:600 11px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(15,23,42,.35)">${label}</div>`,
+    iconSize: [width, 28],
+    iconAnchor: [width / 2, 28],
+    html: `<div style="display:flex;width:${width}px;flex-direction:column;align-items:center"><div style="height:20px;padding:0 7px;border-radius:999px;background:${color};color:#fff;font:600 10px/20px ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(15,23,42,.35)">${label}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid ${color}"></div></div>`,
   });
 }
 
 function fleetBusIcon(bus: LiveBus) {
   const color = bus.color ?? "#1e293b";
   const label = bus.code ?? bus.plate;
-  const width = Math.max(36, 10 + label.length * 7);
+  const width = Math.max(32, 8 + label.length * 6);
   return divIcon({
     className: "live-bus-icon",
-    iconSize: [width, 18],
-    iconAnchor: [width / 2, 9],
-    html: `<div style="display:flex;align-items:center;justify-content:center;height:18px;padding:0 6px;border-radius:999px;background:${color};color:#fff;font:700 10px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 3px rgba(15,23,42,.4)">${label}</div>`,
+    iconSize: [width, 16],
+    iconAnchor: [width / 2, 8],
+    html: `<div style="display:flex;align-items:center;justify-content:center;height:16px;padding:0 5px;border-radius:999px;background:${color};color:#fff;font:700 9px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 3px rgba(15,23,42,.4)">${label}</div>`,
   });
 }
 
@@ -1242,18 +1336,18 @@ function busMarkerIcon(bus: LiveBus, color: string) {
   const bearing = Number.isFinite(bus.bearing) ? bus.bearing : 0;
   return divIcon({
     className: "live-bus-icon",
-    iconSize: [72, 58],
-    iconAnchor: [36, 22],
-    html: `<div style="display:flex;width:72px;flex-direction:column;align-items:center;gap:2px">
+    iconSize: [60, 48],
+    iconAnchor: [30, 18],
+    html: `<div style="display:flex;width:60px;flex-direction:column;align-items:center;gap:2px">
       <div style="transform:rotate(${bearing}deg);filter:drop-shadow(0 1px 2px rgba(15,23,42,.45))">
-        <svg width="28" height="36" viewBox="0 0 28 36" aria-hidden="true">
+        <svg width="22" height="28" viewBox="0 0 28 36" aria-hidden="true">
           <polygon points="14,1 22,9 6,9" fill="${color}"/>
           <rect x="3" y="8" width="22" height="26" rx="6" fill="${color}" stroke="#ffffff" stroke-width="2"/>
           <rect x="6" y="12" width="16" height="7" rx="1.5" fill="#ffffff"/>
           <rect x="6" y="21" width="16" height="8" rx="1.5" fill="#ffffff" opacity="0.45"/>
         </svg>
       </div>
-      <span style="max-width:72px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 6px;color:#f8fafc;font:600 10px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${bus.plate}</span>
+      <span style="max-width:60px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 5px;color:#f8fafc;font:600 9px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${bus.plate}</span>
     </div>`,
   });
 }

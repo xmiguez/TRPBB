@@ -26,6 +26,8 @@ export type TripPlace = {
   label: string;
   lat: number;
   lng: number;
+  kind?: "address" | "street" | "place" | "stop";
+  hint?: string;
 };
 
 export type TripLeg = {
@@ -40,6 +42,7 @@ export type TripLeg = {
   board: Coordinates;
   alight: Coordinates;
   path: Coordinates[];
+  rideMeters: number;
   stopCount: number;
   boardIndex: number;
 };
@@ -48,6 +51,20 @@ export type TripPlan = {
   id: string;
   legs: TripLeg[];
   walkMeters: number;
+  boardWalk: number;
+  alightWalk: number;
+};
+
+export type ApproachingBus = {
+  plate: string;
+  meters: number;
+  seenAt?: string;
+};
+
+export type PlanTimes = {
+  plate: string | null;
+  waitSeconds: number | null;
+  destSeconds: number;
 };
 
 const visits = new Map<number, { service: number; seq: number }[]>();
@@ -65,6 +82,14 @@ function normalize(value: string) {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 }
+
+const BUS_MPS = 5.5;
+const WALK_MPS = 1.3;
+const DWELL_S = 10;
+const LEAD_SCALE = 0.65;
+const MAX_LEAD_S = 60;
+const DEFAULT_HEADWAY_S = 360;
+const TRANSFER_BUFFER_S = 120;
 
 function meters(from: Coordinates, to: Coordinates) {
   const earth = 6371000;
@@ -162,8 +187,49 @@ function buildLeg(
     board,
     alight,
     path,
+    rideMeters: polylineMeters(path),
     stopCount: alightSeq - boardSeq,
     boardIndex: boardSeq,
+  };
+}
+
+function polylineMeters(points: Coordinates[]) {
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) total += meters(points[i - 1], points[i]);
+  return Math.round(total);
+}
+
+function rideSeconds(leg: TripLeg) {
+  return leg.rideMeters / BUS_MPS + Math.max(0, leg.stopCount) * DWELL_S;
+}
+
+export function busEtaSeconds(remainingMeters: number, seenAt?: string, now = Date.now()) {
+  const seen = seenAt ? Date.parse(seenAt) : Number.NaN;
+  const age = Number.isFinite(seen) ? Math.max(0, (now - seen) / 1000) : 0;
+  const lead = BUS_MPS * LEAD_SCALE * Math.min(age, MAX_LEAD_S);
+  return Math.max(0, (remainingMeters - lead) / BUS_MPS);
+}
+
+export function estimatePlanTimes(
+  plan: TripPlan,
+  first: ApproachingBus | null,
+  second: ApproachingBus | null = null,
+  now = Date.now()
+): PlanTimes {
+  const walkToBoard = plan.boardWalk / WALK_MPS;
+  const walkFromAlight = plan.alightWalk / WALK_MPS;
+  const wait = first ? busEtaSeconds(first.meters, first.seenAt, now) : null;
+  const boardAt = Math.max(walkToBoard, wait ?? DEFAULT_HEADWAY_S);
+  let elapsed = boardAt + rideSeconds(plan.legs[0]);
+  const next = plan.legs[1];
+  if (next) {
+    const secondEta = second ? busEtaSeconds(second.meters, second.seenAt, now) : null;
+    elapsed += (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) + rideSeconds(next);
+  }
+  return {
+    plate: first?.plate ?? null,
+    waitSeconds: wait,
+    destSeconds: elapsed + walkFromAlight,
   };
 }
 
@@ -229,16 +295,24 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
   index.services.forEach((service) => {
     const boards = nearby(service, from);
     const alights = nearby(service, to);
-    let best: { score: number; walk: number; board: number; alight: number } | null =
-      null;
+    let best: {
+      score: number;
+      walk: number;
+      board: number;
+      alight: number;
+      boardWalk: number;
+      alightWalk: number;
+    } | null = null;
 
     for (const board of boards) {
       for (const alight of alights) {
         if (alight.seq <= board.seq) continue;
-        const walk = Math.round(board.meters + alight.meters);
+        const boardWalk = Math.round(board.meters);
+        const alightWalk = Math.round(alight.meters);
+        const walk = boardWalk + alightWalk;
         const score = walk + (alight.seq - board.seq) * 35;
         if (!best || score < best.score) {
-          best = { score, walk, board: board.seq, alight: alight.seq };
+          best = { score, walk, board: board.seq, alight: alight.seq, boardWalk, alightWalk };
         }
       }
     }
@@ -251,6 +325,8 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
         id: `direct-${service.id}-${best.board}-${best.alight}`,
         legs: [leg],
         walkMeters: best.walk,
+        boardWalk: best.boardWalk,
+        alightWalk: best.alightWalk,
       },
     });
   });
@@ -288,7 +364,9 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
         if (!alight) continue;
 
         const key = `${service.code}>${next.code}`;
-        const walk = Math.round(board.meters + alight.meters);
+        const boardWalk = Math.round(board.meters);
+        const alightWalk = Math.round(alight.meters);
+        const walk = boardWalk + alightWalk;
         const score =
           walk + (seq - board.seq) * 35 + (alight.seq - visit.seq) * 35 + 220;
         const current = bestTransfers.get(key);
@@ -302,6 +380,8 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
             id: `transfer-${first.serviceId}-${second.serviceId}-${seq}`,
             legs: [first, second],
             walkMeters: walk,
+            boardWalk,
+            alightWalk,
           },
         });
       }

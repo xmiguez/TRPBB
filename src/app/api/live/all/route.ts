@@ -4,7 +4,7 @@ import { BUS_LINES } from "@/lib/routes";
 
 export const maxDuration = 60;
 
-const TTL_MS = 12_000;
+const TTL_MS = 6_000;
 const WORKERS = 16;
 
 const TARGETS = BUS_LINES.flatMap((line) => {
@@ -28,6 +28,8 @@ type FleetPayload = {
 
 let cache: { at: number; payload: FleetPayload } | null = null;
 let inflight: Promise<FleetPayload> | null = null;
+const retained = new Map<string, { bus: LiveBus; at: number }>();
+const RETAIN_MS = 240_000;
 
 async function loadFleet(): Promise<FleetPayload> {
   const collected: LiveBus[] = [];
@@ -57,11 +59,19 @@ async function loadFleet(): Promise<FleetPayload> {
 
   await Promise.all(Array.from({ length: WORKERS }, () => worker()));
 
+  const now = Date.now();
+  for (const bus of collected) {
+    retained.set(bus.plate, { bus, at: now });
+  }
+  for (const [plate, item] of retained) {
+    if (now - item.at > RETAIN_MS) retained.delete(plate);
+  }
+
   const seen = new Set<string>();
-  const buses = collected.filter((bus) => {
-    if (seen.has(bus.plate)) return false;
+  const buses = [...retained.values()].flatMap(({ bus }) => {
+    if (seen.has(bus.plate)) return [];
     seen.add(bus.plate);
-    return true;
+    return [bus];
   });
 
   return { buses, updatedAt: new Date().toISOString() };

@@ -54,4 +54,5 @@ export type TripMapPin = {
   lng: number;
   label: string;
   color: string;
+  mark?: "letter" | "chip";
 };

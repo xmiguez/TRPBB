@@ -1,12 +1,20 @@
 import type { Coordinates, LiveBus } from "@/lib/types";
 
 const EARTH = 6371000;
-const DEFAULT_SPEED = 7.6;
+const DEFAULT_SPEED = 5.5;
 const MAX_SPEED = 16;
-const STOP_SPEED = 1.5;
-const MAX_AGE_S = 48;
-const MAX_LEAD_M = 295;
-const EXTRA_LAG_S = 8;
+const SPEED_BLEND = 0.4;
+// Transapp fixes are 20-60 s old when they arrive and ~30 s apart. Replaying the
+// whole age would overshoot every stop, so only part of it is projected (hedged
+// towards the middle of the error range) and never more than a minute of it.
+const LEAD_SCALE = 0.65;
+const MAX_LEAD_S = 60;
+const BACK_TOLERANCE_M = 60;
+// How hard the marker chases its target: gap / TAU extra m/s, between a slow
+// crawl and double the bus speed, so catching up reads as driving, not jumping.
+const CHASE_TAU_S = 16;
+const CHASE_MAX = 2;
+const CHASE_MIN = 0.5;
 const OFF_PATH_M = 180;
 
 export type PathIndex = {
@@ -155,13 +163,27 @@ function moveByBearing(point: Coordinates, bearing: number, meters: number): Coo
   return { lat, lng };
 }
 
+const MAX_STEP_S = 1.2;
+const SNAP_M = 1500;
+
 export type BusMotion = {
   plate: string;
   seenAt: string;
   speed: number;
   lat: number;
   lng: number;
+  gpsLat: number;
+  gpsLng: number;
+  gpsAlong: number | null;
+  path: PathIndex | null;
+  along: number | null;
+  heading: number;
+  at: number;
 };
+
+function gpsPoint(motion: BusMotion): Coordinates {
+  return { lat: motion.gpsLat, lng: motion.gpsLng };
+}
 
 export function estimateSpeed(previous: BusMotion | undefined, current: LiveBus, path: PathIndex | null) {
   if (!previous || previous.seenAt === current.seenAt) {
@@ -169,46 +191,133 @@ export function estimateSpeed(previous: BusMotion | undefined, current: LiveBus,
   }
 
   const dt = (Date.parse(current.seenAt) - Date.parse(previous.seenAt)) / 1000;
-  if (!(dt > 4)) return previous.speed || DEFAULT_SPEED;
+  if (!(dt > 4)) return previous.speed;
 
-  let travelled = metersBetween(previous, current);
+  const lastGps = gpsPoint(previous);
+  let travelled = metersBetween(lastGps, current);
   if (path) {
-    const from = locateOnPath(path, previous);
+    const from = locateOnPath(path, lastGps);
     const to = locateOnPath(path, current);
     if (from.dist <= OFF_PATH_M && to.dist <= OFF_PATH_M) {
-      const along = to.along - from.along;
-      if (along > 0) travelled = along;
+      travelled = Math.max(0, to.along - from.along);
     }
   }
 
-  const measured = travelled / dt;
   if (dt >= 28 && travelled < 10) return 0;
-  if (measured < STOP_SPEED) return DEFAULT_SPEED;
-  return Math.min(MAX_SPEED, Math.max(measured, 6));
+  const measured = Math.min(MAX_SPEED, travelled / dt);
+  // Averaged with the previous estimate so stops at bus stops and lights pull the
+  // speed down: the lead covers ~a minute, not the speed between two stops.
+  if (previous.speed <= 0) return measured;
+  return previous.speed * (1 - SPEED_BLEND) + measured * SPEED_BLEND;
+}
+
+function syncLead(speed: number, seenAt: string, now: number) {
+  return speed * LEAD_SCALE * Math.min(ageSeconds(seenAt, now), MAX_LEAD_S);
+}
+
+// Metres per second the marker should move this tick. Behind its target it speeds
+// up (up to 2x), ahead of it it slows down but keeps rolling, so it never freezes,
+// never reverses and never teleports.
+function chaseRate(gap: number, cruise: number) {
+  if (cruise <= 0) return gap > 0 ? Math.min(gap / CHASE_TAU_S, 3) : 0;
+  return Math.max(cruise * CHASE_MIN, Math.min(cruise * CHASE_MAX, cruise + gap / CHASE_TAU_S));
+}
+
+function gpsAlongFor(bus: LiveBus, path: PathIndex | null, motion: BusMotion | undefined) {
+  if (!path) return null;
+  if (motion && motion.path === path && motion.gpsLat === bus.lat && motion.gpsLng === bus.lng) {
+    return motion.gpsAlong;
+  }
+  // Buses never reverse along their route; ignoring earlier segments keeps loops
+  // and overlapping streets from snapping the fix backwards.
+  if (motion && motion.path === path && motion.gpsAlong != null) {
+    const forward = locateOnPath(path, bus, Math.max(0, motion.gpsAlong - BACK_TOLERANCE_M));
+    if (forward.dist <= OFF_PATH_M) return Math.max(forward.along, motion.gpsAlong);
+  }
+  const located = locateOnPath(path, bus);
+  return located.dist <= OFF_PATH_M ? located.along : null;
+}
+
+function follow(current: number | null | undefined, target: number, cruise: number, dt: number) {
+  if (current == null) return target;
+  const gap = target - current;
+  if (gap > SNAP_M || gap < -SNAP_M) return target;
+  const step = chaseRate(gap, cruise) * dt;
+  return current + (gap > 0 ? Math.min(step, gap) : step);
+}
+
+function finishMotion(
+  bus: LiveBus,
+  speed: number,
+  point: Coordinates,
+  heading: number,
+  along: number | null,
+  gpsAlong: number | null,
+  path: PathIndex | null,
+  now: number
+): { bus: LiveBus; motion: BusMotion } {
+  return {
+    bus: { ...bus, lat: point.lat, lng: point.lng, bearing: heading },
+    motion: {
+      plate: bus.plate,
+      seenAt: bus.seenAt,
+      speed,
+      lat: point.lat,
+      lng: point.lng,
+      gpsLat: bus.lat,
+      gpsLng: bus.lng,
+      gpsAlong,
+      path,
+      along,
+      heading,
+      at: now,
+    },
+  };
 }
 
 export function predictBus(
   bus: LiveBus,
   path: PathIndex | null,
   motion: BusMotion | undefined,
-  now: number
-): LiveBus {
-  const stopped = motion?.speed === 0;
-  if (stopped) return bus;
+  now: number,
+  speed = motion?.speed ?? DEFAULT_SPEED
+): { bus: LiveBus; motion: BusMotion } {
+  const dt = motion ? Math.min(MAX_STEP_S, Math.max(0, (now - motion.at) / 1000)) : 0;
+  const stopped = speed === 0;
+  const cruise = stopped ? 0 : Math.max(speed, 1);
+  const lead = stopped ? 0 : syncLead(cruise, bus.seenAt, now);
+  const gpsAlong = gpsAlongFor(bus, path, motion);
 
-  const speed = Math.max(motion?.speed ?? DEFAULT_SPEED, 6);
-  const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
-  const lead = Math.min(speed * age, MAX_LEAD_M);
-  if (lead < 8) return bus;
-
-  if (path) {
-    const located = locateOnPath(path, bus);
-    if (located.dist <= OFF_PATH_M) {
-      const next = pointAlongPath(path, Math.min(located.along + lead, path.length));
-      return { ...bus, lat: next.point.lat, lng: next.point.lng, bearing: next.heading };
-    }
+  if (path && gpsAlong != null) {
+    const target = Math.min(gpsAlong + lead, path.length);    const previous = motion?.path === path ? motion.along : null;
+    const along = Math.min(Math.max(follow(previous, target, cruise, dt), 0), path.length);
+    const next = pointAlongPath(path, along);
+    return finishMotion(bus, speed, next.point, next.heading, along, gpsAlong, path, now);
   }
 
-  const moved = moveByBearing(bus, bus.bearing, lead);
-  return { ...bus, lat: moved.lat, lng: moved.lng };
+  const heading = bus.bearing || motion?.heading || 0;
+  const target = moveByBearing(bus, heading, lead);
+  if (!motion) {
+    return finishMotion(bus, speed, target, heading, null, null, path, now);
+  }
+  const from = { lat: motion.lat, lng: motion.lng };
+  const gap = metersBetween(from, target);
+  if (gap > SNAP_M) {
+    return finishMotion(bus, speed, target, heading, null, null, path, now);
+  }
+  const rad = (heading * Math.PI) / 180;
+  const dx = (target.lng - from.lng) * 111_320 * Math.cos((from.lat * Math.PI) / 180);
+  const dy = (target.lat - from.lat) * 110_540;
+  const ahead = dx * Math.sin(rad) + dy * Math.cos(rad);
+  const step = chaseRate(ahead, cruise) * dt;
+  if (ahead <= 0 || gap < 0.05) {
+    const crawl = moveByBearing(from, heading, Math.max(0, step));
+    return finishMotion(bus, speed, crawl, heading, null, null, path, now);
+  }
+  const t = Math.min(1, step / gap);
+  const point = {
+    lat: from.lat + (target.lat - from.lat) * t,
+    lng: from.lng + (target.lng - from.lng) * t,
+  };
+  return finishMotion(bus, speed, point, heading, null, null, path, now);
 }

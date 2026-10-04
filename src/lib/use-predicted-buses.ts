@@ -12,6 +12,7 @@ import {
 } from "@/lib/predict-bus";
 
 const pathsByKey = new Map<string, PathIndex>();
+const motions = new Map<string, BusMotion>();
 
 function warmPaths() {
   if (pathsByKey.size > 0) return;
@@ -64,7 +65,6 @@ export function usePredictedBuses(
   variant: RouteVariant | null = null
 ) {
   const [predicted, setPredicted] = useState(buses);
-  const motion = useRef(new Map<string, BusMotion>());
   const busesRef = useRef(buses);
   const lineRef = useRef(line);
   const variantRef = useRef(variant);
@@ -80,30 +80,40 @@ export function usePredictedBuses(
     const project = () => {
       const now = Date.now();
       const current = busesRef.current;
+      if (current.length === 0) {
+        setPredicted((prev) => (prev.length === 0 ? prev : []));
+        return;
+      }
+
       const seen = new Set<string>();
       const next = current.map((bus) => {
         seen.add(bus.plate);
         const path = pathFor(bus, lineRef.current, variantRef.current);
-        const previous = motion.current.get(bus.plate);
+        const previous = motions.get(bus.plate);
         const speed = estimateSpeed(previous, bus, path);
-        motion.current.set(bus.plate, {
-          plate: bus.plate,
-          seenAt: bus.seenAt,
-          speed,
-          lat: bus.lat,
-          lng: bus.lng,
-        });
-        return predictBus(bus, path, { plate: bus.plate, seenAt: bus.seenAt, speed, lat: bus.lat, lng: bus.lng }, now);
+        const stepped = predictBus(bus, path, previous, now, speed);
+        motions.set(bus.plate, stepped.motion);
+        return stepped.bus;
       });
-      for (const plate of [...motion.current.keys()]) {
-        if (!seen.has(plate)) motion.current.delete(plate);
+      for (const plate of [...motions.keys()]) {
+        if (!seen.has(plate)) motions.delete(plate);
       }
       setPredicted(next);
     };
 
     project();
-    const timer = window.setInterval(project, busesRef.current.length > 40 ? 1000 : 500);
-    return () => window.clearInterval(timer);
+    let frame = 0;
+    let last = performance.now();
+    const tick = (time: number) => {
+      const interval = busesRef.current.length > 40 ? 160 : 50;
+      if (time - last >= interval) {
+        last = time;
+        project();
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
   }, [busesKey, lineId, variantId]);
 
   return predicted;
