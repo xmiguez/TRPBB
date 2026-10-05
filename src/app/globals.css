@@ -155,6 +155,11 @@
   z-index: 0;
   font-family: inherit;
   background: #f2f2ea;
+  /* A long press marks a point; the browser's own text selection, magnifier and
+     link/image callout must not open on top of it. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .dark .leaflet-container {

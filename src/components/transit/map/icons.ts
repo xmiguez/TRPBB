@@ -22,21 +22,12 @@ export function pinIcon(label: string, color: string, mark: "letter" | "chip" = 
 export function fleetBusIcon(bus: Pick<LiveBus, "plate" | "code" | "color">) {
   const color = bus.color ?? "#1e293b";
   const label = bus.code ?? bus.plate;
-  const width = Math.max(44, 30 + label.length * 6.2);
+  const width = Math.max(34, 18 + label.length * 6.2);
   return divIcon({
     className: "live-bus-icon",
     iconSize: [width, 20],
     iconAnchor: [width / 2, 10],
-    html: `<div style="display:flex;align-items:center;justify-content:center;gap:4px;height:20px;padding:0 6px 0 5px;transform:scale(var(--fleet-scale,1));border-radius:999px;border:1.5px solid #fff;background:${color};color:#fff;font:700 10px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(15,23,42,.45)">
-      <svg width="15" height="11" viewBox="0 0 16 12" aria-hidden="true">
-        <rect x="0.5" y="0.5" width="15" height="8.5" rx="2.2" fill="#fff"/>
-        <rect x="2" y="2" width="3.2" height="3.4" rx="0.7" fill="${color}"/>
-        <rect x="6.4" y="2" width="3.2" height="3.4" rx="0.7" fill="${color}"/>
-        <rect x="10.8" y="2" width="3.2" height="3.4" rx="0.7" fill="${color}"/>
-        <rect x="1.5" y="6.4" width="13" height="1" fill="${color}" opacity="0.35"/>
-        <circle cx="4.2" cy="9.6" r="1.7" fill="#fff" stroke="${color}" stroke-width="0.9"/>
-        <circle cx="11.8" cy="9.6" r="1.7" fill="#fff" stroke="${color}" stroke-width="0.9"/>
-      </svg>
+    html: `<div style="display:flex;align-items:center;justify-content:center;height:20px;padding:0 8px;transform:scale(var(--fleet-scale,1));border-radius:999px;border:1.5px solid #fff;background:${color};color:#fff;font:700 10px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(15,23,42,.45)">
       <span>${label}</span>
     </div>`,
   });

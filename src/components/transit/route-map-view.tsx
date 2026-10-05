@@ -116,7 +116,6 @@ export function RouteMapView({
     setSelectedStop(stopRequest.stop);
   }
   const skipMapClear = useRef(false);
-  const ignoreNextClick = useRef(false);
   const mapRef = useRef<LeafletMap | null>(null);
   const coarsePointer = useCoarsePointer();
 
@@ -132,10 +131,6 @@ export function RouteMapView({
   );
 
   const chooseStop = useCallback((stop: MapStop) => {
-    if (ignoreNextClick.current) {
-      ignoreNextClick.current = false;
-      return;
-    }
     if (pickTarget && onPickPlace) {
       onPickPlace(placeFromLatLng(stop.lat, stop.lng, stop));
       return;
@@ -145,10 +140,6 @@ export function RouteMapView({
   }, [onPickPlace, pickTarget]);
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
-      if (ignoreNextClick.current) {
-        ignoreNextClick.current = false;
-        return;
-      }
       if (pickTarget && onPickPlace) {
         if (coarsePointer) return;
         const { lat, lng } = event.latlng;
@@ -167,7 +158,6 @@ export function RouteMapView({
   const handleHold = useCallback(
     (lat: number, lng: number) => {
       if (!onHoldPlace) return;
-      ignoreNextClick.current = true;
       onHoldPlace(placeFromLatLng(lat, lng));
     },
     [onHoldPlace]

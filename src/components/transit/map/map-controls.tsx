@@ -59,11 +59,33 @@ export function MapHold({
     let start: { x: number; y: number; event: PointerEvent } | null = null;
     let last: PointerEvent | null = null;
     let lastHold = 0;
+    let held = false;
+    let releaseGuard = 0;
+
+    // Lifting the finger after a hold would otherwise "tap" whatever is underneath
+    // (a stop, a bus, the map itself) and undo or hijack the point just marked.
+    const swallowClick = (event: Event) => {
+      event.stopPropagation();
+      event.preventDefault();
+      container.removeEventListener("click", swallowClick, true);
+      window.clearTimeout(releaseGuard);
+    };
+    const armClickGuard = () => {
+      container.removeEventListener("click", swallowClick, true);
+      container.addEventListener("click", swallowClick, true);
+      window.clearTimeout(releaseGuard);
+      releaseGuard = window.setTimeout(
+        () => container.removeEventListener("click", swallowClick, true),
+        600
+      );
+    };
 
     const placeAt = (lat: number, lng: number) => {
       const now = Date.now();
       if (now - lastHold < 700) return;
       lastHold = now;
+      held = true;
+      window.getSelection()?.removeAllRanges();
       onHoldRef.current(lat, lng);
     };
     const clear = () => {
@@ -102,6 +124,10 @@ export function MapHold({
     const up = (event: PointerEvent) => {
       pointers.delete(event.pointerId);
       clear();
+      if (held && pointers.size === 0) {
+        held = false;
+        armClickGuard();
+      }
     };
     const contextMenu = (event: LeafletMouseEvent) => {
       event.originalEvent?.preventDefault();
@@ -114,9 +140,13 @@ export function MapHold({
     container.addEventListener("pointerup", up);
     container.addEventListener("pointercancel", up);
     container.addEventListener("contextmenu", blockMenu);
+    container.addEventListener("selectstart", blockMenu);
     map.on("contextmenu", contextMenu);
     return () => {
       clear();
+      window.clearTimeout(releaseGuard);
+      container.removeEventListener("click", swallowClick, true);
+      container.removeEventListener("selectstart", blockMenu);
       container.removeEventListener("pointerdown", down);
       container.removeEventListener("pointermove", move);
       container.removeEventListener("pointerup", up);
@@ -355,6 +385,8 @@ export function MapFrame({
   return null;
 }
 
+const LOCATION_ZOOM = 18;
+
 export function FocusUser({
   location,
   follow,
@@ -399,8 +431,8 @@ export function FocusUser({
     window.setTimeout(release, 700);
     if (!didFly.current || recenter) {
       didFly.current = true;
-      map.flyTo([location.lat, location.lng], Math.max(map.getZoom(), 16), {
-        duration: 0.55,
+      map.flyTo([location.lat, location.lng], Math.max(map.getZoom(), LOCATION_ZOOM), {
+        duration: 0.65,
       });
       return;
     }
