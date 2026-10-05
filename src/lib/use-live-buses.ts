@@ -4,25 +4,13 @@ import { useEffect, useState } from "react";
 import type { LiveBus, LiveBusStatus } from "@/lib/types";
 
 const REFRESH_MS = 3_000;
-const FLEET_REFRESH_MS = 4_000;
-const HOLD_MS = 240_000;
+const FLEET_REFRESH_MS = 15_000;
+const HOLD_MS = 75_000;
 
 type HeldBus = {
   bus: LiveBus;
   lastSeen: number;
 };
-
-const holds = new Map<string, Map<string, HeldBus>>();
-const NO_BUSES: LiveBus[] = [];
-
-function holdFor(key: string) {
-  let hold = holds.get(key);
-  if (!hold) {
-    hold = new Map();
-    holds.set(key, hold);
-  }
-  return hold;
-}
 
 function uniqueBuses(incoming: LiveBus[]) {
   const seen = new Set<string>();
@@ -34,10 +22,6 @@ function uniqueBuses(incoming: LiveBus[]) {
 }
 
 function mergeHeld(hold: Map<string, HeldBus>, incoming: LiveBus[]) {
-  if (incoming.length === 0) {
-    return [...hold.values()].map((item) => item.bus);
-  }
-
   const now = Date.now();
   for (const bus of incoming) {
     hold.set(bus.plate, { bus, lastSeen: now });
@@ -54,11 +38,11 @@ async function fetchDirection(route: string, direction: "I" | "R") {
       `/api/live?route=${encodeURIComponent(route)}&direction=${direction}`,
       { cache: "no-store" }
     );
-    if (!response.ok) return null;
-    const payload = (await response.json()) as { buses?: LiveBus[] };
+    if (!response.ok) return [] as LiveBus[];
+    const payload = (await response.json()) as { buses?: LiveBus[]; updatedAt?: string };
     return payload.buses ?? [];
   } catch {
-    return null;
+    return [] as LiveBus[];
   }
 }
 
@@ -69,14 +53,16 @@ export function useLiveBuses(
   const [buses, setBuses] = useState<LiveBus[]>([]);
   const [status, setStatus] = useState<LiveBusStatus>("idle");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
-
-  const active = Boolean(route && direction);
 
   useEffect(() => {
-    if (!route || !direction) return;
+    if (!route || !direction) {
+      setBuses([]);
+      setStatus("idle");
+      setUpdatedAt(null);
+      return;
+    }
 
-    const hold = holdFor(`${route}:${direction}`);
+    const hold = new Map<string, HeldBus>();
     let cancelled = false;
     let seq = 0;
 
@@ -87,22 +73,14 @@ export function useLiveBuses(
       const groups = await Promise.all(directions.map((item) => fetchDirection(route, item)));
       if (cancelled || mine !== seq) return;
 
-      const failed = groups.every((group) => group == null);
-      setOffline(failed);
-      const incoming = uniqueBuses(groups.flatMap((group) => group ?? []));
-      if (failed && hold.size === 0) {
+      const incoming = uniqueBuses(groups.flat());
+      const next = mergeHeld(hold, incoming);
+      if (incoming.length === 0 && next.length === 0) {
         setStatus(initial ? "error" : "live");
         return;
       }
-      if (failed || incoming.length === 0) {
-        if (hold.size > 0) {
-          setBuses([...hold.values()].map((item) => item.bus));
-          setStatus("live");
-        }
-        return;
-      }
 
-      setBuses(mergeHeld(hold, incoming));
+      setBuses(next);
       setUpdatedAt(new Date().toISOString());
       setStatus("live");
     };
@@ -118,22 +96,21 @@ export function useLiveBuses(
     };
   }, [route, direction]);
 
-  if (!active) {
-    return { buses: NO_BUSES, status: "idle" as LiveBusStatus, updatedAt: null, offline: false };
-  }
-  return { buses, status, updatedAt, offline };
+  return { buses, status, updatedAt, offline: false };
 }
 
 export function useAllLiveBuses(enabled: boolean) {
   const [buses, setBuses] = useState<LiveBus[]>([]);
   const [status, setStatus] = useState<LiveBusStatus>("idle");
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setStatus("idle");
+      return;
+    }
 
-    const hold = holdFor("fleet");
+    const hold = new Map<string, HeldBus>();
     let cancelled = false;
     let seq = 0;
 
@@ -148,29 +125,11 @@ export function useAllLiveBuses(enabled: boolean) {
           updatedAt?: string;
         };
         if (cancelled || mine !== seq) return;
-        setOffline(false);
-        const incoming = uniqueBuses(payload.buses ?? []);
-        if (incoming.length === 0) {
-          if (hold.size > 0) {
-            setBuses([...hold.values()].map((item) => item.bus));
-            setStatus("live");
-          } else if (initial) {
-            setStatus("error");
-          }
-          return;
-        }
-        setBuses(mergeHeld(hold, incoming));
+        setBuses(mergeHeld(hold, uniqueBuses(payload.buses ?? [])));
         setUpdatedAt(payload.updatedAt ?? new Date().toISOString());
         setStatus("live");
       } catch {
-        if (cancelled || mine !== seq) return;
-        setOffline(true);
-        if (hold.size > 0) {
-          setBuses([...hold.values()].map((item) => item.bus));
-          setStatus("live");
-          return;
-        }
-        setStatus("error");
+        if (!cancelled && mine === seq) setStatus("error");
       }
     };
 
@@ -185,10 +144,5 @@ export function useAllLiveBuses(enabled: boolean) {
     };
   }, [enabled]);
 
-  return {
-    buses,
-    status: enabled ? status : ("idle" as LiveBusStatus),
-    updatedAt,
-    offline: enabled && offline,
-  };
+  return { buses, status, updatedAt, offline: false };
 }

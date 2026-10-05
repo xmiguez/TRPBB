@@ -29,7 +29,7 @@ export function LiveBusLayer({
 }) {
   const map = useMap();
   const zoomingRef = useRef(false);
-  const predictedBuses = usePredictedBuses(buses, line, variant, zoomingRef);
+  const predictedBuses = usePredictedBuses(buses, line, variant);
   const view = useViewport(map, zoomingRef);
   const focusedBus = focusPlate
     ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)

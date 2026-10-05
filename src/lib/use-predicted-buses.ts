@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useLatest } from "@/lib/use-latest";
+import { useEffect, useRef, useState } from "react";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 import { BUS_LINES } from "@/lib/routes";
 import {
@@ -13,7 +12,6 @@ import {
 } from "@/lib/predict-bus";
 
 const pathsByKey = new Map<string, PathIndex>();
-const motions = new Map<string, BusMotion>();
 
 function warmPaths() {
   if (pathsByKey.size > 0) return;
@@ -60,104 +58,49 @@ function pathFor(bus: LiveBus, line: BusLine | null, variant: RouteVariant | nul
   return null;
 }
 
-const SAME_SPOT_DEG = 4e-6;
-const MAX_PAUSE_MS = 2500;
-
-function sameSpot(a: LiveBus, b: LiveBus) {
-  return (
-    a.plate === b.plate &&
-    a.seenAt === b.seenAt &&
-    a.bearing === b.bearing &&
-    Math.abs(a.lat - b.lat) < SAME_SPOT_DEG &&
-    Math.abs(a.lng - b.lng) < SAME_SPOT_DEG
-  );
-}
-
-function tickInterval(count: number) {
-  if (count > 200) return 450;
-  if (count > 40) return 250;
-  return 66;
-}
-
 export function usePredictedBuses(
   buses: LiveBus[],
   line: BusLine | null,
-  variant: RouteVariant | null = null,
-  pausedRef?: { current: boolean }
+  variant: RouteVariant | null = null
 ) {
   const [predicted, setPredicted] = useState(buses);
-  const busesRef = useLatest(buses);
-  const lineRef = useLatest(line);
-  const variantRef = useLatest(variant);
-
-  const lineId = line?.id ?? null;
-  const variantId = variant?.id ?? null;
-  const busesKey = useMemo(
-    () => buses.map((bus) => `${bus.plate}:${bus.seenAt}`).join("|"),
-    [buses]
-  );
+  const motion = useRef(new Map<string, BusMotion>());
+  const busesRef = useRef(buses);
+  const lineRef = useRef(line);
+  const variantRef = useRef(variant);
+  busesRef.current = buses;
+  lineRef.current = line;
+  variantRef.current = variant;
 
   useEffect(() => {
     const project = () => {
       const now = Date.now();
       const current = busesRef.current;
-      if (current.length === 0) {
-        setPredicted((prev) => (prev.length === 0 ? prev : []));
-        return;
-      }
-
       const seen = new Set<string>();
       const next = current.map((bus) => {
         seen.add(bus.plate);
         const path = pathFor(bus, lineRef.current, variantRef.current);
-        const previous = motions.get(bus.plate);
+        const previous = motion.current.get(bus.plate);
         const speed = estimateSpeed(previous, bus, path);
-        const stepped = predictBus(bus, path, previous, now, speed);
-        motions.set(bus.plate, stepped.motion);
-        return stepped.bus;
-      });
-      for (const plate of [...motions.keys()]) {
-        if (!seen.has(plate)) motions.delete(plate);
-      }
-
-      // Buses that did not move keep their object, so their markers skip rendering.
-      setPredicted((prev) => {
-        const before = new Map(prev.map((bus) => [bus.plate, bus]));
-        let changed = prev.length !== next.length;
-        const merged = next.map((bus, index) => {
-          const old = before.get(bus.plate);
-          if (old && sameSpot(old, bus)) {
-            if (prev[index] !== old) changed = true;
-            return old;
-          }
-          changed = true;
-          return bus;
+        motion.current.set(bus.plate, {
+          plate: bus.plate,
+          seenAt: bus.seenAt,
+          speed,
+          lat: bus.lat,
+          lng: bus.lng,
         });
-        return changed ? merged : prev;
+        return predictBus(bus, path, { plate: bus.plate, seenAt: bus.seenAt, speed, lat: bus.lat, lng: bus.lng }, now);
       });
+      for (const plate of [...motion.current.keys()]) {
+        if (!seen.has(plate)) motion.current.delete(plate);
+      }
+      setPredicted(next);
     };
 
     project();
-    let frame = 0;
-    let last = performance.now();
-    let pausedAt = 0;
-    const tick = (time: number) => {
-      if (pausedRef?.current) {
-        pausedAt ||= time;
-      } else {
-        pausedAt = 0;
-      }
-      // A zoom that never reports its end must not freeze the buses for good.
-      const paused = pausedAt > 0 && time - pausedAt < MAX_PAUSE_MS;
-      if (!paused && time - last >= tickInterval(busesRef.current.length)) {
-        last = time;
-        project();
-      }
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
-  }, [busesKey, lineId, variantId, pausedRef, busesRef, lineRef, variantRef]);
+    const timer = window.setInterval(project, buses.length > 40 ? 1000 : 500);
+    return () => window.clearInterval(timer);
+  }, [buses, line, variant]);
 
   return predicted;
 }
