@@ -13,7 +13,7 @@ import {
   subscribeDevice,
 } from "@/lib/push";
 import { track } from "@/lib/track";
-import { serviceStatusOf } from "@/lib/service-hours";
+import { stationPassages, trainStationName } from "@/lib/scheduled-trains";
 import { arrivalsAtStop, formatEta } from "@/lib/stop-eta";
 import type { LiveBus, LiveBusStatus } from "@/lib/types";
 import { useLatest } from "@/lib/use-latest";
@@ -22,7 +22,6 @@ import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
 const REFRESH_MS = 10_000;
-const LIVE_LIMIT = 12;
 const ALERT_WITHIN_S = 180;
 const SHOWN_ARRIVALS = 3;
 
@@ -32,9 +31,90 @@ type StopPanelProps = {
   onSelectLine: (lineId: string, variantId: string) => void;
 };
 
-export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
-  const lines = useMemo(() => stop.lines.slice(0, LIVE_LIMIT), [stop]);
-  const hidden = Math.max(stop.lines.length - LIVE_LIMIT, 0);
+export function StopPanel(props: StopPanelProps) {
+  if (trainStationName(props.stop.id)) {
+    return <StationPanel stop={props.stop} onClose={props.onClose} />;
+  }
+  return <BusStopPanel {...props} />;
+}
+
+const PANEL_CLASS =
+  "pointer-events-auto absolute inset-x-3 top-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl md:top-3 md:right-3 md:left-auto md:w-[min(20rem,calc(100%-1.5rem))] max-md:top-auto max-md:bottom-[calc(7.5rem+env(safe-area-inset-bottom))] max-md:max-h-[40dvh]";
+
+const timeFormat = new Intl.DateTimeFormat("es-CL", {
+  timeZone: "America/Santiago",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function StationPanel({ stop, onClose }: { stop: MapStop; onClose: () => void }) {
+  const now = useNow(10_000);
+  const passages = useMemo(() => stationPassages(stop.id, now, 8), [now, stop.id]);
+
+  return (
+    <section className={PANEL_CLASS}>
+      <header className="flex items-start gap-2 px-3 py-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-sm font-medium leading-snug">{stop.name}</h2>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Próximos trenes · itinerario oficial
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Cerrar estación"
+          className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
+      </header>
+      <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        {passages.length === 0 ? (
+          <li className="px-1 py-3 text-sm text-muted-foreground">
+            No hay más trenes hoy en esta estación.
+          </li>
+        ) : (
+          passages.map((passage) => {
+            const next = passage.arrivalAt ?? passage.departureAt ?? now;
+            const minutes = Math.max(0, Math.round((next - now) / 60_000));
+            return (
+              <li
+                key={`${passage.lineCode}-${passage.direction}-${next}`}
+                className="flex items-center gap-2 rounded-md px-1.5 py-1.5"
+              >
+                <span
+                  className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white"
+                  style={{ backgroundColor: passage.color }}
+                >
+                  {passage.lineCode}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs">Hacia {passage.headsign}</span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {[
+                      passage.arrivalAt != null && `Llega ${timeFormat.format(passage.arrivalAt)}`,
+                      passage.departureAt != null && `Sale ${timeFormat.format(passage.departureAt)}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </span>
+                <span className="rounded-md bg-foreground px-1.5 py-0.5 text-[10px] font-semibold text-background">
+                  {minutes < 1 ? "ahora" : `${minutes} min`}
+                </span>
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </section>
+  );
+}
+
+function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
+  const lines = stop.lines;
   const [watched, setWatched] = useState<ReadonlySet<string>>(() => new Set());
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
@@ -75,6 +155,21 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
     [lines, profiles, stop, watched]
   );
   const live = useStopBuses(lines, handleData);
+  const activeLines = useMemo(() => {
+    if (live.status !== "live") return [];
+    return lines
+      .filter((line) => (live.buses[line.serviceId] ?? []).length > 0)
+      .map((line) => ({
+        line,
+        arrivals: arrivalsAtStop(line, stop, live.buses[line.serviceId] ?? [], now, profiles[line.serviceId]),
+      }))
+      .sort((left, right) => {
+        const etaLeft = left.arrivals[0]?.seconds ?? Number.POSITIVE_INFINITY;
+        const etaRight = right.arrivals[0]?.seconds ?? Number.POSITIVE_INFINITY;
+        if (etaLeft !== etaRight) return etaLeft - etaRight;
+        return left.line.code.localeCompare(right.line.code, "es", { numeric: true });
+      });
+  }, [lines, live.buses, live.status, now, profiles, stop]);
 
   const toggleRemoteWatch = async (serviceId: string) => {
     const existing = serverWatches[serviceId];
@@ -125,8 +220,11 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-medium leading-snug">{stop.name}</h2>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {stop.lines.length} {stop.lines.length === 1 ? "recorrido" : "recorridos"}
-            {live.status === "loading" ? " · buscando…" : ""}
+            {live.status === "loading"
+              ? "Buscando micros…"
+              : live.status === "error"
+                ? "Sin posición en vivo"
+                : `${activeLines.length} ${activeLines.length === 1 ? "recorrido con micros" : "recorridos con micros"}`}
           </p>
         </div>
         {reportsAvailable() && (
@@ -163,12 +261,17 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
           <li className="px-1 py-3 text-sm text-muted-foreground">
             Este paradero no tiene recorridos cargados.
           </li>
+        ) : live.status === "loading" || live.status === "idle" ? (
+          <li className="px-1 py-3 text-sm text-muted-foreground">Buscando micros…</li>
+        ) : live.status === "error" ? (
+          <li className="px-1 py-3 text-sm text-muted-foreground">Sin posición en vivo.</li>
+        ) : activeLines.length === 0 ? (
+          <li className="px-1 py-3 text-sm text-muted-foreground">
+            Ningún micro reportando en este paradero.
+          </li>
         ) : (
-          stop.lines.map((line) => {
-            const arrivals = arrivalsAtStop(line, stop, live.buses[line.serviceId] ?? [], now, profiles[line.serviceId]);
-            const reporting = (live.buses[line.serviceId] ?? []).length;
+          activeLines.map(({ line, arrivals }) => {
             const isWatched = watched.has(line.serviceId) || Boolean(serverWatches[line.serviceId]);
-            const closed = serviceStatusOf(line.serviceId, new Date(now)).state === "closed";
             return (
               <li key={line.serviceId} className="flex items-start gap-1">
                 <button
@@ -199,15 +302,7 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
                       ))
                     ) : (
                       <span className="text-[11px] text-muted-foreground">
-                        {live.status === "loading"
-                          ? "Buscando micros…"
-                          : live.status === "error"
-                            ? "Sin posición en vivo"
-                            : closed && reporting === 0
-                              ? "Fuera de horario"
-                              : reporting > 0
-                              ? "Ninguna micro se acerca"
-                              : "Sin micros reportando"}
+                        Ninguna micro se acerca
                       </span>
                     )}
                   </span>
@@ -235,10 +330,9 @@ export function StopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
           })
         )}
       </ul>
-      {(alertNotice || hidden > 0) && (
+      {alertNotice && (
         <p className="border-t border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
-          {alertNotice ??
-            `Micros en vivo de los primeros ${LIVE_LIMIT} recorridos. El resto sigue en la lista.`}
+          {alertNotice}
         </p>
       )}
     </section>

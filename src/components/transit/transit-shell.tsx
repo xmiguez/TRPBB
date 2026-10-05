@@ -12,10 +12,11 @@ import { TripPlanner } from "@/components/transit/trip-planner";
 import { findStop, type MapStop } from "@/lib/map-stops";
 import type { TripPlace, TripPlan } from "@/lib/plan-trip";
 import { metersBetween } from "@/lib/predict-bus";
-import { BUS_LINES, searchLines } from "@/lib/routes";
+import { BUS_LINES, hasLiveFeed, searchLines } from "@/lib/routes";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
 import { readTripFromSearch, tripUrl } from "@/lib/trip-url";
 import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
+import { useScheduledTrains } from "@/lib/use-scheduled-trains";
 import { useReverseLabel } from "@/lib/use-reverse-label";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useWalkRoutes, type WalkSegment } from "@/lib/use-walk-routes";
@@ -114,7 +115,7 @@ export function TransitShell() {
   const selectedLine =
     lines.find((line) => line.id === selectedLineId) ?? null;
   const searching = query.trim().length > 0;
-  const mobileDetail = Boolean(selectedLine && !searching);
+  const mobileDetail = Boolean(selectedLine);
 
   const resolvedVariantId =
     selectedLine &&
@@ -145,11 +146,20 @@ export function TransitShell() {
         ? "R"
         : "I"
       : null;
-  const liveRoute = tripLive?.code ?? selectedLine?.code ?? null;
+  const liveRoute = tripLive
+    ? tripLive.mode === "train"
+      ? null
+      : tripLive.code
+    : (hasLiveFeed(selectedLine) ? selectedLine?.code : null) ?? null;
   const live = useLiveBuses(liveRoute, liveRoute ? "both" : null);
+  const trains = useScheduledTrains(mapLine?.mode === "train" ? mapLine : null);
+  const liveBuses =
+    trains.length > 0
+      ? trains.filter((train) => !liveDirection || train.direction === liveDirection)
+      : live.buses;
   const visibleBuses = focusedPlate
-    ? live.buses.filter((bus) => bus.plate === focusedPlate)
-    : live.buses;
+    ? liveBuses.filter((bus) => bus.plate === focusedPlate)
+    : liveBuses;
   const variantBuses = visibleBuses.filter((bus) => bus.direction === liveDirection);
   const walkSegments = useMemo(() => {
     if (mode !== "plan" || !trip) return [];
@@ -260,7 +270,6 @@ export function TransitShell() {
       line?.variants.find((item) => item.id === variantId) ?? line?.variants[0];
     startTransition(() => {
       setMode("lines");
-      setQuery("");
       setNearbyOpen(false);
       setSelectedLineId(lineId);
       setSelectedVariantId(variant?.id ?? null);
@@ -280,7 +289,7 @@ export function TransitShell() {
         <RouteMap
           line={mapLine}
           variant={mapVariant}
-          buses={live.buses}
+          buses={liveBuses}
           tripPaths={tripPaths}
           tripPins={tripPins}
           onSelectLine={handleSelectLine}
@@ -505,7 +514,13 @@ export function TransitShell() {
                 }}
               />
             ) : (
-            <div className={cn("min-h-0 flex-1", mobileDetail && "max-md:hidden")}>
+            <div
+              className={cn(
+                "min-h-0 overflow-hidden",
+                selectedLine ? "max-h-[38%] flex-1" : "flex-1",
+                mobileDetail && "max-md:hidden"
+              )}
+            >
               <RouteList
                 key={query.trim() ? "search" : "all"}
                 lines={query.trim() ? filteredLines : lines}
@@ -518,12 +533,7 @@ export function TransitShell() {
             )}
 
             {selectedLine && resolvedVariantId && (
-              <div
-                className={cn(
-                  "max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col",
-                  searching && "max-md:hidden"
-                )}
-              >
+              <div className="flex min-h-0 flex-1 flex-col">
                 <RouteDetail
                   key={`${selectedLine.id}-${resolvedVariantId}`}
                   line={selectedLine}
@@ -543,7 +553,7 @@ export function TransitShell() {
                   }}
                   buses={variantBuses}
                   liveStatus={live.status}
-                  className="max-md:max-h-none max-md:flex-1 max-md:border-t-0"
+                  className="max-md:border-t-0"
                 />
               </div>
             )}

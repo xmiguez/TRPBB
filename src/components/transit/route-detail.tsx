@@ -44,7 +44,7 @@ export function RouteDetail({
   return (
     <div
       className={cn(
-        "flex max-h-[42%] min-h-0 shrink-0 flex-col border-t border-border/40",
+        "flex min-h-0 flex-1 flex-col border-t border-border/40",
         className
       )}
     >

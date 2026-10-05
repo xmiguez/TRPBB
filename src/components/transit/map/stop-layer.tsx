@@ -10,10 +10,31 @@ import {
 } from "leaflet";
 import { useMap } from "react-leaflet";
 import { MAP_STOPS, stopsForService, type MapStop } from "@/lib/map-stops";
+import { BUS_LINES } from "@/lib/routes";
 import type { RouteVariant } from "@/lib/types";
 import { useLatest } from "@/lib/use-latest";
 
 const CONTEXT_ZOOM = 14;
+
+/** Stations of lines outside the bus planner (train): shown on the map, not selectable. */
+function stationStops(variant: RouteVariant): MapStop[] {
+  return variant.landmarks.map((station) => ({
+    id: station.id,
+    name: station.name,
+    lat: station.coordinates.lat,
+    lng: station.coordinates.lng,
+    lines: [],
+  }));
+}
+
+const TRAIN_TINT = new Map<string, string>();
+const TRAIN_STATIONS: MapStop[] = BUS_LINES.filter((line) => line.mode === "train").flatMap(
+  (line) =>
+    stationStops(line.variants[0]).map((stop) => {
+      TRAIN_TINT.set(stop.id, line.color);
+      return stop;
+    })
+);
 
 export function StopLayer({
   variant,
@@ -40,10 +61,22 @@ export function StopLayer({
     const group = layerGroup().addTo(map);
     const markers = new Map<string, { stop: MapStop; marker: LeafletCircleMarker }>();
 
-    const styleFor = (kind: "context" | "route" | "endpoint", chosen: boolean) => {
+    const styleFor = (kind: "context" | "route" | "endpoint", chosen: boolean, id: string) => {
       const zoom = map.getZoom();
       const close = zoom >= 16;
-      const tint = colorRef.current;
+      const trainTint = TRAIN_TINT.get(id);
+      const tint = trainTint ?? colorRef.current;
+      if (trainTint && kind === "context" && !chosen) {
+        return {
+          radius: close ? 4.2 : 3.4,
+          color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
+          weight: 1.25,
+          fillColor: tint,
+          fillOpacity: 0.95,
+          pane: "markerPane",
+          bubblingMouseEvents: false as const,
+        };
+      }
       if (chosen) {
         return {
           radius: close ? 6.5 : 5.5,
@@ -96,9 +129,10 @@ export function StopLayer({
         { stop: MapStop; kind: "context" | "route" | "endpoint" }
       >();
 
-      const routeStops = variantRef.current
-        ? stopsForService(variantRef.current.id)
-        : [];
+
+      const current = variantRef.current;
+      const routeStops = current ? stopsForService(current.id) : [];
+      if (current && routeStops.length === 0) routeStops.push(...stationStops(current));
       if (routeStops.length > 0) {
         routeStops.forEach((stop, index) => {
           if (!bounds.contains([stop.lat, stop.lng])) return;
@@ -113,7 +147,7 @@ export function StopLayer({
       }
 
       if (zoom >= CONTEXT_ZOOM) {
-        for (const stop of MAP_STOPS) {
+        for (const stop of [...MAP_STOPS, ...TRAIN_STATIONS]) {
           if (wanted.has(stop.id)) continue;
           if (!bounds.contains([stop.lat, stop.lng])) continue;
           wanted.set(stop.id, { stop, kind: "context" });
@@ -128,7 +162,7 @@ export function StopLayer({
 
       for (const [id, item] of wanted) {
         const chosen = id === selectedStopIdRef.current;
-        const style = styleFor(item.kind, chosen);
+        const style = styleFor(item.kind, chosen, id);
         const existing = markers.get(id);
         if (existing) {
           existing.marker.setStyle(style);

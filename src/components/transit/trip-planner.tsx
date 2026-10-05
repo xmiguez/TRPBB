@@ -381,6 +381,7 @@ function PlanNotice({ plan, arrival }: { plan: TripPlan; arrival?: PlanTimes }) 
       </span>
     );
   }
+  const vehicle = plan.legs[0].mode === "train" ? "tren" : "micro";
   if (leave != null) {
     return (
       <span
@@ -389,7 +390,7 @@ function PlanNotice({ plan, arrival }: { plan: TripPlan; arrival?: PlanTimes }) 
           leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"
         )}
       >
-        {leaveMessage(leave)}
+        {leaveMessage(leave, vehicle)}
       </span>
     );
   }
@@ -403,15 +404,19 @@ function PlanNotice({ plan, arrival }: { plan: TripPlan; arrival?: PlanTimes }) 
   if (arrival && arrival.waitSeconds == null && status.state === "open") {
     return (
       <span className="mt-1 block text-[11px] text-muted-foreground">
-        Sin micros reportando en este momento · hora estimada
+        {vehicle === "tren"
+          ? "No quedan trenes hoy en este tramo"
+          : "Sin micros reportando en este momento · hora estimada"}
       </span>
     );
   }
   return null;
 }
 
-function leaveMessage(seconds: number) {
-  if (seconds < -30) return "Si sales ahora no alcanzas esta micro; tomarías la siguiente";
+function leaveMessage(seconds: number, vehicle: "micro" | "tren" = "micro") {
+  if (seconds < -30) {
+    return `Si sales ahora no alcanzas ${vehicle === "tren" ? "este tren" : "esta micro"}; tomarías ${vehicle === "tren" ? "el siguiente" : "la siguiente"}`;
+  }
   if (seconds < 60) return "Sal ahora";
   return `Sal en ${Math.round(seconds / 60)} min`;
 }
@@ -497,7 +502,7 @@ function useApproachingBuses(plans: TripPlan[]) {
     const services = new Map<string, { code: string; direction: "I" | "R" }>();
     for (const plan of current) {
       for (const leg of plan.legs) {
-        if (services.has(leg.serviceId)) continue;
+        if (leg.mode === "train" || services.has(leg.serviceId)) continue;
         services.set(leg.serviceId, {
           code: leg.code,
           direction: leg.serviceId.endsWith("-R") ? "R" : "I",

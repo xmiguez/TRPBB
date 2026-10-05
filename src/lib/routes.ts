@@ -1,5 +1,6 @@
 import type { BusLine } from "@/lib/types";
 import rawLines from "@/data/concepcion-lines.json";
+import biotrenLines from "@/data/biotren-lines.json";
 import { decodePolyline } from "@/lib/polyline";
 
 type PackedVariant = Omit<BusLine["variants"][number], "path" | "landmarks"> & {
@@ -27,8 +28,15 @@ function unpack(lines: PackedLine[]): BusLine[] {
   }));
 }
 
-/** Recorridos del Gran Concepción publicados por Red Regional (GTFS). */
-export const BUS_LINES = unpack(rawLines as PackedLine[]);
+/** Recorridos del Gran Concepción publicados por Red Regional (GTFS) más el Biotren (EFE Sur). */
+export const BUS_LINES = [
+  ...unpack(rawLines as PackedLine[]),
+  ...unpack(biotrenLines as PackedLine[]),
+];
+
+export function hasLiveFeed(line: BusLine | null | undefined) {
+  return line?.mode !== "train";
+}
 
 function fold(value: string) {
   return value

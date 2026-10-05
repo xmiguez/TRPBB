@@ -79,6 +79,7 @@ export function usePredictedBuses(
       const seen = new Set<string>();
       const next = current.map((bus) => {
         seen.add(bus.plate);
+        if (bus.estimated) return bus;
         const path = pathFor(bus, lineRef.current, variantRef.current);
         const previous = motion.current.get(bus.plate);
         const speed = estimateSpeed(previous, bus, path);

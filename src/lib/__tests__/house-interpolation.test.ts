@@ -6,6 +6,13 @@ const house = (number: number, lat: number, lng: number) => ({ number, point: { 
 describe("interpolateByHouses", () => {
   const houses = [house(100, -36.82, -73.050), house(200, -36.82, -73.049), house(300, -36.82, -73.048)];
 
+  it("uses the mapped building when the number exists", () => {
+    const result = interpolateByHouses([...houses, house(150, -36.821, -73.0495)], 150);
+    expect(result?.bracketed).toBe(true);
+    expect(result?.point.lat).toBeCloseTo(-36.821, 4);
+    expect(result?.point.lng).toBeCloseTo(-73.0495, 4);
+  });
+
   it("places a number between its neighbours", () => {
     const result = interpolateByHouses(houses, 150);
     expect(result?.bracketed).toBe(true);

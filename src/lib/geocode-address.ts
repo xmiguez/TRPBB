@@ -130,7 +130,8 @@ export async function geocodeStreetNumber(
 ): Promise<TripPlace[]> {
   if (!parsed.street || !parsed.number) return [];
 
-  const box = COMMUNE_BOXES[parsed.city ?? "Concepción"] ?? COMMUNE_BOXES.Concepción;
+  const box =
+    (parsed.city ? COMMUNE_BOXES[parsed.city] : undefined) ?? GEO_BOUNDS;
   const data = await fetchOverpass(parsed.street, box);
   if (!data) return [];
   return placeFromOverpass(data, parsed, box);
@@ -167,47 +168,64 @@ export function placeFromOverpass(
     const point = houseLocation(item);
     if (!point) return [];
     if (localWays.length > 0 && !inBox(point, box)) return [];
-    return [{ number: value, point }];
+    return [{ number: value, point, street: item.tags?.["addr:street"] }];
   });
 
   const target = Number.parseInt(parsed.number, 10);
   const label = formatParsedAddress(parsed);
   if (!label) return [];
 
-  // Mapped house numbers around the target place it far better than any street
-  // geometry: no need to guess which pieces of the street belong together.
-  const direct = interpolateByHouses(houses, target);
-  if (direct) {
-    return [
-      {
-        id: `addr:${fold(label)}`,
-        label,
-        lat: direct.point.lat,
-        lng: direct.point.lng,
-        kind: "address",
-        hint: direct.bracketed ? "Dirección" : "Ubicación aproximada",
-      },
-    ];
+  const named = houses.filter((house) => streetMatches(house.street, parsed.street!));
+  const useHouses = named.length > 0 ? named : houses;
+
+  const line = pickLine(components, useHouses, target);
+  const nearby =
+    line.length >= 2
+      ? useHouses.filter((house) => projectOnLine(line, house.point).offset < 55)
+      : [];
+  const exactNearby = nearby.filter((house) => house.number === target);
+  if (exactNearby.length > 0) {
+    return [addressPlace(label, centroidOf(exactNearby.map((house) => house.point)), "exact")];
   }
 
-  const line = pickLine(components, houses, target);
-  if (line.length < 2) return [];
+  if (line.length >= 2 && nearby.length >= 2) {
+    const point = interpolateOnStreet(line, closestNumbers(nearby, target), target);
+    if (point) return [addressPlace(label, point, "interpolated")];
+  }
 
-  const nearby = houses.filter((house) => projectOnLine(line, house.point).offset < 45);
-  const exact = nearby.find((house) => house.number === target);
-  const point = exact ? exact.point : interpolateOnStreet(line, closestNumbers(nearby, target), target);
-  if (!point) return [];
-  const approximate = !exact && nearby.length < 2;
-  return [
-    {
-      id: `addr:${fold(label)}`,
-      label,
-      lat: point.lat,
-      lng: point.lng,
-      kind: "address",
-      hint: approximate ? "Ubicación aproximada" : "Dirección",
-    },
-  ];
+  const direct = interpolateByHouses(useHouses, target);
+  if (direct) {
+    return [addressPlace(label, direct.point, direct.bracketed ? "interpolated" : "approx")];
+  }
+
+  if (line.length >= 2) {
+    const point = interpolateOnStreet(line, nearby, target);
+    if (point) return [addressPlace(label, point, "approx")];
+  }
+  return [];
+}
+
+function addressPlace(
+  label: string,
+  point: Point,
+  precision: NonNullable<TripPlace["precision"]>
+): TripPlace {
+  return {
+    id: `addr:${fold(label)}`,
+    label,
+    lat: point.lat,
+    lng: point.lng,
+    kind: "address",
+    hint: precision === "approx" ? "Ubicación aproximada" : "Dirección",
+    precision,
+  };
+}
+
+function centroidOf(points: Point[]): Point {
+  return {
+    lat: points.reduce((sum, point) => sum + point.lat, 0) / points.length,
+    lng: points.reduce((sum, point) => sum + point.lng, 0) / points.length,
+  };
 }
 
 export type OverpassData = { elements: Array<OverpassWay | OverpassNode> };
@@ -277,10 +295,11 @@ async function fetchOverpass(street: string, box: typeof GEO_BOUNDS) {
   const name = overpassNamePattern(street);
   const { minLat, minLng, maxLat, maxLng } = box;
   const query = `[out:json][timeout:10];
+way["highway"]["name"~"${name}",i](${minLat},${minLng},${maxLat},${maxLng})->.streets;
 (
-  way["highway"]["name"~"${name}",i](${minLat},${minLng},${maxLat},${maxLng});
-  node["addr:street"~"${name}",i]["addr:housenumber"](${minLat},${minLng},${maxLat},${maxLng});
-  way["addr:street"~"${name}",i]["addr:housenumber"](${minLat},${minLng},${maxLat},${maxLng});
+  .streets;
+  node(around.streets:35)["addr:housenumber"];
+  way(around.streets:35)["addr:housenumber"];
 );
 out tags geom;`;
 
@@ -324,7 +343,12 @@ export function interpolateByHouses(
     byNumber.set(house.number, list);
   }
   const numbers = [...byNumber.keys()].sort((a, b) => a - b);
-  if (numbers.length < 2) return null;
+  const exact = byNumber.get(target) ?? [];
+  if (exact.length === 1) return { point: exact[0].point, bracketed: true };
+  if (numbers.length < 2) {
+    if (exact.length > 1) return { point: centroidOf(exact.map((house) => house.point)), bracketed: true };
+    return null;
+  }
 
   const below = numbers.filter((n) => n < target).reverse().slice(0, 8);
   const above = numbers.filter((n) => n > target).slice(0, 8);
@@ -360,7 +384,14 @@ export function interpolateByHouses(
     if (nearest > MAX_EXTRAPOLATION_NUMBERS) return null;
   }
   if (t < -MAX_EXTRAPOLATION || t > 1 + MAX_EXTRAPOLATION) return null;
-  return { point: lerp(a.point, b.point, t), bracketed };
+  const interpolated = lerp(a.point, b.point, t);
+  if (exact.length > 1) {
+    const nearest = [...exact].sort(
+      (left, right) => meters(left.point, interpolated) - meters(right.point, interpolated)
+    )[0];
+    return { point: nearest.point, bracketed: true };
+  }
+  return { point: interpolated, bracketed };
 }
 
 function houseLocation(item: OverpassWay | OverpassNode): Point | null {
@@ -573,7 +604,7 @@ function pickLine(
   target: number
 ) {
   const ranked = components.map((line) => {
-    const nearby = houses.filter((house) => projectOnLine(line, house.point).offset < 45);
+    const nearby = houses.filter((house) => projectOnLine(line, house.point).offset < 55);
     const numbers = nearby.map((house) => house.number);
     const brackets =
       numbers.some((value) => value <= target) && numbers.some((value) => value >= target);
@@ -699,6 +730,19 @@ function overpassNamePattern(street: string) {
       ? "o.?higgins"
       : folded.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, ".?");
   return `(^| )${token}$`;
+}
+
+function streetMatches(tag: string | undefined, wanted: string) {
+  if (!tag) return true;
+  const strip = (value: string) =>
+    fold(value)
+      .replace(/'/g, "")
+      .replace(/^(calle|avenida|av\.?|pasaje|pje\.?|camino)\s+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const a = strip(tag);
+  const b = strip(wanted);
+  return a === b || a.endsWith(` ${b}`) || b.endsWith(` ${a}`);
 }
 
 function inBox(point: Point, box: typeof GEO_BOUNDS) {

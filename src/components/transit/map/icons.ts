@@ -33,6 +33,30 @@ export function fleetBusIcon(bus: Pick<LiveBus, "plate" | "code" | "color">) {
   });
 }
 
+export function trainMarkerIcon(label: string, rawBearing: number, color: string) {
+  const bearing = Number.isFinite(rawBearing) ? rawBearing : 0;
+  return divIcon({
+    className: "live-bus-icon",
+    iconSize: [60, 59],
+    iconAnchor: [30, 22],
+    html: `<div style="display:flex;width:60px;flex-direction:column;align-items:center;gap:2px;transform:scale(var(--bus-scale,1));transform-origin:30px 22px">
+      <div style="display:flex;width:44px;height:44px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
+        <svg width="16" height="44" viewBox="-1 0 26 72" aria-hidden="true">
+          <rect x="1" y="1" width="22" height="70" rx="9" fill="${color}" stroke="#ffffff" stroke-width="2"/>
+          <path d="M4.5 9 Q12 4.5 19.5 9 L18.5 17 H5.5 Z" fill="#0f172a" opacity="0.9"/>
+          <rect x="5" y="22" width="14" height="9" rx="2" fill="#ffffff" opacity="0.8"/>
+          <rect x="5" y="34" width="14" height="9" rx="2" fill="#ffffff" opacity="0.8"/>
+          <rect x="5" y="46" width="14" height="9" rx="2" fill="#ffffff" opacity="0.8"/>
+          <rect x="4.5" y="60" width="15" height="5" rx="2" fill="#0f172a" opacity="0.8"/>
+          <circle cx="7" cy="4.8" r="1.3" fill="#fde68a"/>
+          <circle cx="17" cy="4.8" r="1.3" fill="#fde68a"/>
+        </svg>
+      </div>
+      <span style="max-width:60px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 5px;color:#f8fafc;font:600 9px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${label}</span>
+    </div>`,
+  });
+}
+
 export function busMarkerIcon(plate: string, rawBearing: number, color: string) {
   const bearing = Number.isFinite(rawBearing) ? rawBearing : 0;
   return divIcon({

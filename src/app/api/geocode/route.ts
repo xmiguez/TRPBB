@@ -9,6 +9,14 @@ import { placeLabel, reverseLabel, type NominatimPlace } from "@/lib/nominatim-l
 import type { TripPlace } from "@/lib/plan-trip";
 import { clientKey, RateLimiter, SerialThrottle, TtlCache } from "@/lib/server-guards";
 
+function addressRank(place: TripPlace) {
+  if (place.precision === "exact" && place.id.startsWith("addr:")) return 0;
+  if (place.precision === "exact") return 1;
+  if (place.precision === "interpolated") return 2;
+  if (place.kind === "address") return 3;
+  return 4;
+}
+
 function inBounds(lat: number, lng: number) {
   return (
     lat >= GEO_BOUNDS.minLat &&
@@ -76,6 +84,7 @@ async function searchNominatim(query: string): Promise<TripPlace[]> {
         lng,
         kind: numbered ? "address" : road ? "street" : "place",
         hint: numbered ? "Dirección" : road ? "Calle" : "Lugar",
+        precision: numbered ? "exact" : undefined,
       } satisfies TripPlace,
     ];
   });
@@ -166,15 +175,18 @@ export async function GET(request: NextRequest) {
     const city = parsed.city ?? "Concepción";
     const nominatimQuery =
       parsed.street && parsed.number
-        ? `${parsed.street}, ${city}, Chile`
+        ? `${parsed.street} ${parsed.number}, ${city}, Chile`
         : parsed.city
           ? `${query}, Chile`
           : `${query}, Concepción, Chile`;
 
     const [exact, named] = await Promise.all([overpass, searchNominatim(nominatimQuery)]);
+    const rankedAddress = [...exact, ...named.filter((place) => place.kind === "address")].sort(
+      (left, right) => addressRank(left) - addressRank(right)
+    )[0];
     const guessed =
       parsed.street && parsed.number
-        ? exact[0] ??
+        ? rankedAddress ??
           guessAddressFromStreets(
             named.filter((place) => place.kind !== "address"),
             parsed
@@ -182,7 +194,7 @@ export async function GET(request: NextRequest) {
         : null;
 
     const places = guessed
-      ? [guessed, ...named.filter((place) => place.kind !== "street")]
+      ? [guessed, ...named.filter((place) => place.kind !== "street" && place.id !== guessed.id)]
       : named;
 
     const result = places.slice(0, 8);

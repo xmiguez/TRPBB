@@ -1,11 +1,11 @@
 import type { LiveBus } from "@/lib/types";
 import { fetchRouteMachines } from "@/lib/live-machines";
-import { BUS_LINES } from "@/lib/routes";
+import { BUS_LINES, hasLiveFeed } from "@/lib/routes";
 
 const TTL_MS = 3_000;
 const WORKERS = 16;
 
-export const TARGETS = BUS_LINES.flatMap((line) => {
+export const TARGETS = BUS_LINES.filter(hasLiveFeed).flatMap((line) => {
   const directions = new Set<"I" | "R">();
   for (const variant of line.variants) {
     directions.add(variant.id.endsWith("-R") ? "R" : "I");

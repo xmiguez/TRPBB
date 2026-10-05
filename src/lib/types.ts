@@ -26,6 +26,8 @@ export type BusLine = {
   name: string;
   operator: string;
   color: string;
+  /** "train" lines have a fixed timetable and no GPS feed. */
+  mode?: "bus" | "train";
   variants: RouteVariant[];
 };
 
@@ -40,6 +42,8 @@ export type LiveBus = {
   color?: string;
   lineId?: string;
   operator?: string;
+  /** Position derived from the timetable, not from a GPS fix. */
+  estimated?: boolean;
 };
 
 export type LiveBusStatus = "idle" | "loading" | "live" | "error";

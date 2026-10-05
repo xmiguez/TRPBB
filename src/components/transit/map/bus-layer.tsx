@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Marker, Popup, useMap } from "react-leaflet";
-import { busMarkerIcon, fleetBusIcon } from "@/components/transit/map/icons";
+import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
 import { readableRouteColor } from "@/components/transit/map/helpers";
 import { useViewport } from "@/components/transit/map/hooks";
 import { usePredictedBuses } from "@/lib/use-predicted-buses";
@@ -78,28 +78,36 @@ const LiveBusMarker = memo(function LiveBusMarker({
   following: boolean;
   onOpen: (bus: LiveBus) => void;
 }) {
-  const { plate, code, color: busColor } = bus;
+  const { plate, code, color: busColor, estimated } = bus;
   const bearing = Math.round((bus.bearing || 0) / 8) * 8;
-  const icon = useMemo(
-    () =>
-      fleetMode
-        ? fleetBusIcon({ plate, code, color: busColor })
-        : busMarkerIcon(plate, bearing, color),
-    [bearing, busColor, code, color, fleetMode, plate]
-  );
+  const icon = useMemo(() => {
+    if (estimated) {
+      const departure = plate.split("-").at(-1) ?? "";
+      return trainMarkerIcon(`${code ?? ""} · ${departure}`, bearing, color);
+    }
+    return fleetMode
+      ? fleetBusIcon({ plate, code, color: busColor })
+      : busMarkerIcon(plate, bearing, color);
+  }, [bearing, busColor, code, color, estimated, fleetMode, plate]);
 
   return (
     <Marker
       position={[bus.lat, bus.lng]}
       icon={icon}
       zIndexOffset={900}
-      alt={`Micro ${code ?? lineCode ?? ""} patente ${plate}`.replace("  ", " ")}
+      alt={
+        estimated
+          ? `Tren ${code ?? lineCode ?? ""}`.trim()
+          : `Micro ${code ?? lineCode ?? ""} patente ${plate}`.replace("  ", " ")
+      }
       title={plate}
     >
       <Popup>
         <button type="button" className="block text-left" onClick={() => onOpen(bus)}>
           <span className="text-sm font-medium">
-            {bus.code ?? lineCode} · {bus.plate}
+            {estimated
+              ? `Tren ${bus.code ?? lineCode} · salida ${plate.split("-").at(-1)}`
+              : `${bus.code ?? lineCode} · ${bus.plate}`}
           </span>
           {(bus.operator ?? lineOperator) && (
             <span className="mt-0.5 block text-xs text-muted-foreground">
@@ -107,10 +115,10 @@ const LiveBusMarker = memo(function LiveBusMarker({
             </span>
           )}
           <span className="mt-1 block text-xs text-muted-foreground">
-            <SeenAgo seenAt={bus.seenAt} />
+            {bus.estimated ? "Posición estimada por horario, no GPS" : <SeenAgo seenAt={bus.seenAt} />}
           </span>
           <span className="mt-0.5 block text-xs text-muted-foreground">
-            {following ? "Siguiendo esta micro" : "Ver recorrido"}
+            {following ? `Siguiendo este ${estimated ? "tren" : "micro"}` : "Ver recorrido"}
           </span>
         </button>
       </Popup>

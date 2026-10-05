@@ -3,6 +3,12 @@ import plannerIndex from "@/data/planner-index.json";
 import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
 import { LEAD_SCALE, locateOnPath, MAX_LEAD_S, slicePathBetween } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
+import {
+  nextTrainRide,
+  santiagoSeconds,
+  trainServices,
+  typicalTrainSeconds,
+} from "@/lib/scheduled-trains";
 
 type StopTuple = [string, string, number, number];
 
@@ -13,12 +19,43 @@ type PlannerService = {
   headsign: string;
   color: string;
   stops: number[];
+  mode?: "train";
 };
 
-const index = plannerIndex as {
-  stops: StopTuple[];
-  services: PlannerService[];
-};
+/** The bus index plus the Biotren: stations become stops and each direction a service. */
+function withTrains(base: { stops: StopTuple[]; services: PlannerService[] }) {
+  const stops = [...base.stops];
+  const services = [...base.services];
+  const stationIndex = new Map<string, number>();
+
+  for (const train of trainServices()) {
+    const stopIndexes = train.stations.map((station) => {
+      const key = station.name;
+      const known = stationIndex.get(key);
+      if (known != null) return known;
+      stops.push([station.id, station.name, station.coordinates.lat, station.coordinates.lng]);
+      stationIndex.set(key, stops.length - 1);
+      return stops.length - 1;
+    });
+    services.push({
+      id: train.id,
+      code: train.code,
+      direction: train.direction,
+      headsign: train.headsign,
+      color: train.color,
+      stops: stopIndexes,
+      mode: "train",
+    });
+  }
+  return { stops, services };
+}
+
+const index = withTrains(
+  plannerIndex as {
+    stops: StopTuple[];
+    services: PlannerService[];
+  }
+);
 
 const WALK_METERS = 500;
 const NEAR_STOP_METERS = 400;
@@ -40,6 +77,7 @@ export type TripPlace = {
   lng: number;
   kind?: "address" | "street" | "place" | "stop";
   hint?: string;
+  precision?: "exact" | "interpolated" | "approx";
 };
 
 export type TripLeg = {
@@ -57,6 +95,7 @@ export type TripLeg = {
   rideMeters: number;
   stopCount: number;
   boardIndex: number;
+  mode?: "train";
 };
 
 export type TripPlan = {
@@ -230,6 +269,7 @@ function buildLeg(
     rideMeters: polylineMeters(path),
     stopCount: alightSeq - boardSeq,
     boardIndex: boardSeq,
+    ...(service.mode === "train" ? { mode: "train" as const } : {}),
   };
 }
 
@@ -254,7 +294,16 @@ function alongRange(leg: TripLeg) {
   return range;
 }
 
+const TRAIN_HEADWAY_S = 900;
+const TRAIN_FALLBACK_MPS = 9;
+
 function rideSeconds(leg: TripLeg, profile?: SpeedProfile) {
+  if (leg.mode === "train") {
+    return (
+      typicalTrainSeconds(leg.serviceId, leg.boardIndex, leg.boardIndex + leg.stopCount) ??
+      leg.rideMeters / TRAIN_FALLBACK_MPS
+    );
+  }
   const dwell = Math.max(0, leg.stopCount) * DWELL_S;
   const range = profile ? alongRange(leg) : null;
   if (!profile || !range) return leg.rideMeters / BUS_MPS + dwell;
@@ -296,6 +345,54 @@ export function estimatePlanTimes(
 ): PlanTimes {
   const walkToBoard = plan.boardWalk / WALK_MPS;
   const walkFromAlight = plan.alightWalk / WALK_MPS;
+  const clock = santiagoSeconds(now);
+  const trainRide = (leg: TripLeg, readyIn: number) => {
+    const ride = nextTrainRide(
+      leg.serviceId,
+      leg.boardIndex,
+      leg.boardIndex + leg.stopCount,
+      clock + readyIn,
+      now
+    );
+    return ride
+      ? { departIn: ride.departSec - clock, arriveIn: ride.arriveSec - clock, label: ride.label }
+      : null;
+  };
+  const next = plan.legs[1];
+
+  if (plan.legs[0].mode === "train") {
+    const leg = plan.legs[0];
+    const ride = trainRide(leg, walkToBoard);
+    const boardAt = ride?.departIn ?? Math.max(walkToBoard, TRAIN_HEADWAY_S);
+    let elapsed = ride?.arriveIn ?? boardAt + rideSeconds(leg);
+    let caught = ride != null;
+    if (next) {
+      elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
+      if (next.mode === "train") {
+        const nextRide = trainRide(next, elapsed);
+        caught = caught && nextRide != null;
+        elapsed = nextRide?.arriveIn ?? elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
+      } else {
+        const nextProfile = speeds[next.serviceId];
+        const nextSpeed = approachSpeed(nextProfile, BUS_MPS);
+        const secondEta = byArrival(second)
+          .map((bus) => busEtaSeconds(bus.meters, bus.seenAt, now, nextSpeed))
+          .find((eta) => eta - elapsed >= -MISSED_GRACE_S);
+        caught = caught && secondEta != null;
+        elapsed +=
+          (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) +
+          rideSeconds(next, nextProfile);
+      }
+    }
+    return {
+      plate: ride ? `${leg.code}-${leg.serviceId.endsWith("-R") ? "R" : "I"}-${ride.label}` : null,
+      waitSeconds: ride ? ride.departIn : null,
+      leaveInSeconds: ride ? ride.departIn - walkToBoard : null,
+      destSeconds: elapsed + walkFromAlight,
+      reporting: caught,
+    };
+  }
+
   const firstProfile = speeds[plan.legs[0].serviceId];
   const firstSpeed = approachSpeed(firstProfile, BUS_MPS);
   const firstEtas = byArrival(first).map((bus) => ({
@@ -306,9 +403,13 @@ export function estimatePlanTimes(
   const wait = catchable?.eta ?? null;
   const boardAt = Math.max(walkToBoard, wait ?? DEFAULT_HEADWAY_S);
   let elapsed = boardAt + rideSeconds(plan.legs[0], firstProfile);
-  const next = plan.legs[1];
   let secondCaught = next == null;
-  if (next) {
+  if (next?.mode === "train") {
+    elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
+    const nextRide = trainRide(next, elapsed);
+    secondCaught = nextRide != null;
+    elapsed = nextRide?.arriveIn ?? elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
+  } else if (next) {
     elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
     const nextProfile = speeds[next.serviceId];
     const nextSpeed = approachSpeed(nextProfile, BUS_MPS);
@@ -387,6 +488,10 @@ const cumulativeMeters = new Map<string, number[]>();
 
 /** Rough in-bus time between two stops of a service, used only to compare candidates. */
 function rideEstimate(service: PlannerService, fromSeq: number, toSeq: number) {
+  if (service.mode === "train") {
+    const scheduled = typicalTrainSeconds(service.id, fromSeq, toSeq);
+    if (scheduled != null) return scheduled;
+  }
   let along = cumulativeMeters.get(service.id);
   if (!along) {
     along = [0];
@@ -405,7 +510,8 @@ function tripScore(
   boardWalk: number,
   alightWalk: number,
   rideSeconds: number,
-  busLead = 0
+  busLead = 0,
+  headway = DEFAULT_HEADWAY_S
 ) {
   // Walking to the first stop overlaps with waiting for the bus, as in estimatePlanTimes.
   // `busLead` is how much later the bus reaches this stop than the earliest stop of the same
@@ -413,7 +519,7 @@ function tripScore(
   // walking for riding, so the nearest stop must not lose to a farther one by a technicality.
   // The small walking term breaks ties between lines that share a corridor in favor of the nearest.
   return (
-    Math.max(boardWalk / WALK_MPS, DEFAULT_HEADWAY_S + busLead) +
+    Math.max(boardWalk / WALK_MPS, headway + busLead) +
     rideSeconds +
     alightWalk / WALK_MPS +
     (boardWalk + alightWalk) * TIE_SECONDS_PER_METER
@@ -448,7 +554,8 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
           boardWalk,
           alightWalk,
           rideEstimate(service, board.seq, alight.seq),
-          rideEstimate(service, earliestBoard, board.seq)
+          rideEstimate(service, earliestBoard, board.seq),
+          service.mode === "train" ? TRAIN_HEADWAY_S : DEFAULT_HEADWAY_S
         );
         if (!best || score < best.score) {
           best = { score, walk, board: board.seq, alight: alight.seq, boardWalk, alightWalk };
@@ -545,7 +652,8 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
                   rideEstimate(next, visit.seq, alight.seq) +
                   TRANSFER_BUFFER_S +
                   changeWalk / WALK_MPS,
-                rideEstimate(service, earliestBoard, board.seq)
+                rideEstimate(service, earliestBoard, board.seq),
+                service.mode === "train" ? TRAIN_HEADWAY_S : DEFAULT_HEADWAY_S
               ) +
               changeWalk * TIE_SECONDS_PER_METER;
             const key = `${service.code}>${next.code}`;
