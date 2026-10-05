@@ -75,17 +75,15 @@ export function TripPlanner({
   const showAll = showAllFor === searchKey;
   const operating = useMemo(
     () =>
-      plans.filter(
-        (plan) => planServiceStatus(plan).state !== "closed" && timings[plan.id]?.reporting
-      ),
+      plans.filter((plan) => timings[plan.id]?.reporting),
     [plans, timings]
   );
   // Until the live feed answers nobody is "reporting" yet, so keep the list for later.
   const ranked = useMemo(() => {
     const listed = showAll ? plans : arrivals.ready ? operating : [];
     return [...listed].sort((left, right) => {
-      const leftClosed = planServiceStatus(left).state === "closed";
-      const rightClosed = planServiceStatus(right).state === "closed";
+      const leftClosed = planServiceStatus(left, timings[left.id]).state === "closed";
+      const rightClosed = planServiceStatus(right, timings[right.id]).state === "closed";
       if (leftClosed !== rightClosed) return leftClosed ? 1 : -1;
       const leftTime = timings[left.id]?.destSeconds;
       const rightTime = timings[right.id]?.destSeconds;
@@ -357,11 +355,15 @@ function PlanSummary({
   );
 }
 
-function planServiceStatus(plan: TripPlan): ServiceStatus {
+function planServiceStatus(plan: TripPlan, arrival?: PlanTimes): ServiceStatus {
   let open: ServiceStatus | null = null;
   for (const leg of plan.legs) {
     const status = serviceStatusOf(leg.serviceId);
-    if (status.state === "closed") return status;
+    // Buses reporting on the road beat the published timetable (late services, extra runs).
+    if (status.state === "closed") {
+      if (arrival?.reporting) continue;
+      return status;
+    }
     if (status.state === "open" && status.closingSoon) open = status;
     else if (!open && status.state === "open") open = status;
   }
@@ -369,7 +371,7 @@ function planServiceStatus(plan: TripPlan): ServiceStatus {
 }
 
 function PlanNotice({ plan, arrival }: { plan: TripPlan; arrival?: PlanTimes }) {
-  const status = planServiceStatus(plan);
+  const status = planServiceStatus(plan, arrival);
   const leave = arrival?.leaveInSeconds;
 
   if (status.state === "closed") {

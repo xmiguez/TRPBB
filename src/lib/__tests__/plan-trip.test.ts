@@ -63,8 +63,24 @@ describe("planTrips", () => {
     expect(sister?.boardWalk).toBeLessThan(60);
   });
 
+  // No line serves this pair directly, so the planner has to combine two of them.
+  const changeFrom: TripPlace = { id: "point:c1", label: "C1", lat: -36.84163, lng: -73.10703 };
+  const changeTo: TripPlace = { id: "point:c2", label: "C2", lat: -36.78033, lng: -73.04794 };
+
+  it("offers every line that serves a trip, not just the first few", () => {
+    // Plaza Independencia to Penco: more than eight lines run it, and 30C is one of them.
+    const origin: TripPlace = { id: "point:o", label: "Centro", lat: -36.827, lng: -73.0503 };
+    const destination: TripPlace = { id: "point:d", label: "Penco", lat: -36.741, lng: -72.9965 };
+    const codes = new Set(
+      planTrips(origin, destination)
+        .filter((plan) => plan.legs.length === 1)
+        .map((plan) => plan.legs[0].code)
+    );
+    for (const code of ["30C", "32K", "17M", "411", "30B", "32G"]) expect(codes).toContain(code);
+  });
+
   it("changes lines at intermediate stops, walking a little between them if needed", () => {
-    const transfers = planTrips(from, to).filter((plan) => plan.legs.length > 1);
+    const transfers = planTrips(changeFrom, changeTo).filter((plan) => plan.legs.length > 1);
     expect(transfers.length).toBeGreaterThan(0);
     for (const plan of transfers) {
       const [first, second] = plan.legs;
@@ -76,7 +92,7 @@ describe("planTrips", () => {
   });
 
   it("counts the walk between change stops in the trip time", () => {
-    const plan = planTrips(from, to).find((item) => item.legs.length > 1)!;
+    const plan = planTrips(changeFrom, changeTo).find((item) => item.legs.length > 1)!;
     const without = estimatePlanTimes({ ...plan, transferWalk: 0 }, null);
     const walking = estimatePlanTimes({ ...plan, transferWalk: 130 }, null);
     expect(walking.destSeconds - without.destSeconds).toBeCloseTo(100, 0);
@@ -122,7 +138,7 @@ describe("planTrips", () => {
   });
 
   it("is not reporting for a transfer whose second bus has already gone by", () => {
-    const plan = planTrips(from, to).find((item) => item.legs.length > 1)!;
+    const plan = planTrips(changeFrom, changeTo).find((item) => item.legs.length > 1)!;
     const ahead = { plate: "AHEAD1", meters: 20 };
     const firstBus = { plate: "FIRST1", meters: Math.ceil((plan.boardWalk / 1.3) * 5.5) + 200 };
     expect(estimatePlanTimes(plan, firstBus, ahead).reporting).toBe(false);

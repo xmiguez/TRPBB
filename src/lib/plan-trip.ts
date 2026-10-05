@@ -25,10 +25,13 @@ const NEAR_STOP_METERS = 400;
 const TIE_SECONDS_PER_METER = 0.05;
 const MAX_TRANSFER_BOARDS = 3;
 const TRANSFER_WALK_METERS = 150;
-const MAX_DIRECT_PLANS = 8;
+const MAX_DIRECT_PLANS = 30;
 const MAX_CLOSE_DIRECT_PLANS = 3;
 const CLOSE_BOARD_METERS = 100;
-const MAX_TRANSFER_PLANS = 4;
+// Which lines are actually running is only known once the live feed answers, after
+// planning. A low cap here would drop valid lines that turn out to be the ones with
+// buses on the road, so the cut is generous and the screen filters afterwards.
+const MAX_TRANSFER_PLANS = 8;
 
 export type TripPlace = {
   id: string;

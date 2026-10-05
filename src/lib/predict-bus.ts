@@ -4,17 +4,17 @@ const EARTH = 6371000;
 const DEFAULT_SPEED = 5.5;
 const MAX_SPEED = 16;
 const SPEED_BLEND = 0.4;
-// Transapp fixes are 20-60 s old when they arrive and ~30 s apart. Replaying the
-// whole age would overshoot every stop, so only part of it is projected (hedged
-// towards the middle of the error range) and never more than a minute of it.
-// Buses were showing up on the street before they did on the map, so the share
-// projected was raised from 0.65 to 0.8: close the gap without overshooting stops.
-export const LEAD_SCALE = 0.8;
-export const MAX_LEAD_S = 60;
+// Measured on the live feed: Transapp fixes are never fresher than ~30 s, the median
+// is ~40 s and one in ten is over 75 s old, arriving ~30 s apart. The speed estimate
+// already averages in stops at bus stops and lights, so nearly all of that age can be
+// projected (a full replay would still overshoot the odd long dwell). Tuned by eye
+// against the street: 0.65 over 60 s and 0.8 left buses behind, 0.95 over 90 s put them ahead.
+export const LEAD_SCALE = 0.87;
+export const MAX_LEAD_S = 75;
 const BACK_TOLERANCE_M = 60;
 // How hard the marker chases its target: gap / TAU extra m/s, between a slow
 // crawl and double the bus speed, so catching up reads as driving, not jumping.
-const CHASE_TAU_S = 16;
+const CHASE_TAU_S = 14;
 const CHASE_MAX = 2;
 const CHASE_MIN = 0.5;
 const OFF_PATH_M = 180;

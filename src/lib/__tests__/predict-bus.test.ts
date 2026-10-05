@@ -43,7 +43,7 @@ describe("path geometry", () => {
 describe("predictBus", () => {
   const now = Date.parse("2026-01-01T12:00:00Z");
 
-  it("projects a stale fix forward, but not past a minute of travel", () => {
+  it("projects a stale fix forward, but not past a minute and a quarter of travel", () => {
     const fresh = predictBus(bus(-73.09, 0, now), path, undefined, now, 6);
     const stale = predictBus(bus(-73.09, 30, now), path, undefined, now, 6);
     const ancient = predictBus(bus(-73.09, 600, now), path, undefined, now, 6);
@@ -51,7 +51,7 @@ describe("predictBus", () => {
     expect(fresh.bus.lng).toBeCloseTo(-73.09, 5);
     expect(stale.bus.lng).toBeGreaterThan(fresh.bus.lng);
     const maxLead = metersBetween(fresh.bus, ancient.bus);
-    expect(maxLead).toBeLessThanOrEqual(6 * 60 + 1);
+    expect(maxLead).toBeLessThanOrEqual(6 * 75 + 1);
   });
 
   it("never moves a bus backwards while it chases a new fix", () => {
