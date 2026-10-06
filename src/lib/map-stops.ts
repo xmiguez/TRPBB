@@ -120,6 +120,13 @@ export function visitsOfStop(serviceId: string, stopId: string) {
   return visits;
 }
 
+/** Every call of a service in order (a stop passed twice appears twice), as the planner indexes them. */
+export function orderedStopsOfService(serviceId: string) {
+  const service = serviceById.get(serviceId);
+  if (!service) return [];
+  return service.stops.map((stopIndex) => MAP_STOPS[stopIndex]);
+}
+
 export function stopsForService(serviceId: string) {
   const service = serviceById.get(serviceId);
   if (!service) return [];

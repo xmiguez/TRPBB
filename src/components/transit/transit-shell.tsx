@@ -20,7 +20,7 @@ import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripPlanner } from "@/components/transit/trip-planner";
 import { findStop, type MapStop } from "@/lib/map-stops";
-import type { TripPlace, TripPlan } from "@/lib/plan-trip";
+import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
 import { metersBetween } from "@/lib/predict-bus";
 import { BUS_LINES, hasLiveFeed, searchLines } from "@/lib/routes";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
@@ -38,6 +38,7 @@ const WALK_COLOR = "#475569";
 const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
 const SHEET_PLAN_HEIGHT = "min(58dvh, 36rem)";
 const SHEET_PEEK_HEIGHT = "calc(8.25rem + env(safe-area-inset-bottom))";
+const SHEET_PEEK_TRIP_HEIGHT = "calc(9.75rem + env(safe-area-inset-bottom))";
 const SIDE_PANEL_WIDTH = "22.75rem";
 const SWIPE_PX = 24;
 
@@ -69,6 +70,7 @@ export function TransitShell() {
   const [cameraNonce, setCameraNonce] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
   const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [tripTimes, setTripTimes] = useState<PlanTimes | null>(null);
   const [stopRequest, setStopRequest] = useState<{ stop: MapStop; nonce: number } | null>(null);
   const { inset: keyboardInset, mapRef } = useMobileViewport();
   const urlSynced = useRef(false);
@@ -279,7 +281,14 @@ export function TransitShell() {
       ? null
       : mode === "plan"
         ? trip
-          ? ({ kind: "trip", plan: trip } as const)
+          ? ({
+              kind: "trip",
+              plan: trip,
+              times: tripTimes,
+              bus: tripTimes?.plate
+                ? (liveBuses.find((item) => item.plate === tripTimes.plate) ?? null)
+                : null,
+            } as const)
           : null
           : selectedLine && selectedVariant
           ? ({
@@ -294,7 +303,7 @@ export function TransitShell() {
             })
           : null;
   const sheetVars = {
-    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : SHEET_PEEK_HEIGHT,
+    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : mode === "plan" && trip ? SHEET_PEEK_TRIP_HEIGHT : SHEET_PEEK_HEIGHT,
     "--sheet-w": !isMobile && panelOpen ? SIDE_PANEL_WIDTH : "0px",
   } as CSSProperties;
   const sheetKey = isMobile ? (sheetOpen ? `sheet-open-${mode}` : "sheet-peek") : panelOpen ? "side-open" : "side-closed";
@@ -554,6 +563,7 @@ export function TransitShell() {
                 if (target) setPanelOpen(false);
               }}
               onSelect={handleTripSelect}
+              onTimes={setTripTimes}
             />
           </div>
         ) : (

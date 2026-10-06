@@ -2,14 +2,24 @@
 
 import { useMemo } from "react";
 import { ArrowRight } from "lucide-react";
-import type { TripPlan } from "@/lib/plan-trip";
+import {
+  formatClock,
+  formatWait,
+  leaveMessage,
+  planNotice,
+  planServiceStatus,
+  walkPace,
+} from "@/components/transit/trip-planner";
+import { orderedStopsOfService } from "@/lib/map-stops";
+import { walkSeconds, type PlanTimes, type TripPlan } from "@/lib/plan-trip";
 import { nextStopOf, progressAtStops } from "@/lib/stop-eta";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
 
 type PeekSummaryProps =
   | { kind: "line"; line: BusLine; variant: RouteVariant; bus: LiveBus | null; onExpand: () => void }
-  | { kind: "trip"; plan: TripPlan; onExpand: () => void };
+  | { kind: "trip"; plan: TripPlan; times: PlanTimes | null; bus: LiveBus | null; onExpand: () => void };
 
 /** One-line recap shown when the bottom sheet is lowered, so the map keeps the focus. */
 export function PeekSummary(props: PeekSummaryProps) {
@@ -22,7 +32,7 @@ export function PeekSummary(props: PeekSummaryProps) {
       aria-label="Ampliar panel"
       className="flex min-h-0 w-full flex-1 touch-manipulation items-start px-3 pt-1 pb-2 text-left"
     >
-      {props.kind === "line" ? <LineRecap {...props} /> : <TripRecap plan={props.plan} />}
+      {props.kind === "line" ? <LineRecap {...props} /> : <TripRecap plan={props.plan} times={props.times} bus={props.bus} />}
     </button>
   );
 }
@@ -86,24 +96,100 @@ function LineRecap({
   );
 }
 
-function TripRecap({ plan }: { plan: TripPlan }) {
+function TripRecap({
+  plan,
+  times,
+  bus,
+}: {
+  plan: TripPlan;
+  times: PlanTimes | null;
+  bus: LiveBus | null;
+}) {
   const first = plan.legs[0];
   const last = plan.legs[plan.legs.length - 1];
+  const now = useNow(bus ? 5_000 : 15_000);
+
+  const next = useMemo(() => {
+    if (!bus || first.mode === "train") return null;
+    const stops = orderedStopsOfService(first.serviceId).slice(
+      first.boardIndex,
+      first.boardIndex + first.stopCount + 1
+    );
+    const progress = progressAtStops(
+      first.serviceId,
+      stops.map((stop) => ({ id: stop.id, lat: stop.lat, lng: stop.lng })),
+      bus,
+      now
+    );
+    const current = nextStopOf(progress ?? undefined);
+    const stop = current && stops.find((item) => item.id === current.stopId);
+    if (!current || !stop) return null;
+    return {
+      boarding: stop.id === stops[0]?.id,
+      name: stop.name,
+      label: current.label,
+    };
+  }, [bus, first, now]);
+
+  const notice = planNotice(plan, times ?? undefined);
+  const elapsed = times ? (now - times.computedAt) / 1000 : 0;
+  const leave = times?.leaveInSeconds != null ? times.leaveInSeconds - elapsed : null;
+  const liveNotice =
+    notice && leave != null && planServiceStatus(plan, times ?? undefined).state !== "closed"
+      ? {
+          ...notice,
+          text: leaveMessage(leave, first.mode === "train" ? "tren" : "micro"),
+          className:
+            leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400",
+        }
+      : notice;
+
+  const isTrain = first.mode === "train";
+  const details = [
+    times ? `llegas ${formatClock(times.destSeconds, times.computedAt)}` : null,
+    times?.waitSeconds != null
+      ? isTrain
+        ? `tren sale ${formatClock(times.waitSeconds, times.computedAt)}`
+        : `próxima en ${formatWait(times.waitSeconds - elapsed)}`
+      : null,
+    plan.walkMeters > 0 ? `${plan.walkMeters} m a pie` : null,
+  ].filter(Boolean);
+
+  const pace = next?.boarding === false ? null : walkPace(plan, leave);
+  const walkMin = Math.max(1, Math.round(walkSeconds(plan.boardWalk) / 60));
+  const step = next
+    ? `${next.boarding ? "Sube en" : "Próxima parada:"} ${next.name}${next.label ? ` · ${next.label}` : ""}`
+    : pace
+      ? `Camina ${walkMin} min a ${first.boardName}`
+      : `Sube en ${first.boardName}`;
+
   return (
     <span className="min-w-0 flex-1">
-      <span className="flex items-center gap-1.5">
-        {plan.legs.map((leg, index) => (
-          <span key={leg.serviceId} className="flex items-center gap-1.5">
-            {index > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
-            <Chip code={leg.code} color={leg.color} />
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {plan.legs.map((leg, index) => (
+            <span key={leg.serviceId} className="flex shrink-0 items-center gap-1.5">
+              {index > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
+              <Chip code={leg.code} color={leg.color} />
+            </span>
+          ))}
+          <span className="truncate text-[13px] font-medium">hacia {last.headsign}</span>
+        </span>
+        {liveNotice && (
+          <span className={cn("shrink-0 text-[12px] font-medium", liveNotice.className)}>
+            {liveNotice.text.length > 28 ? "Ver detalle" : liveNotice.text}
           </span>
-        ))}
-        <span className="truncate text-[13px] font-medium">hacia {last.headsign}</span>
+        )}
       </span>
-      <span className="mt-1 block truncate text-[11px] text-muted-foreground">
-        Sube en {first.boardName}
-        {plan.walkMeters > 0 ? ` · ${plan.walkMeters} m a pie` : ""}
+      <span className="mt-1 block truncate text-[11px] text-foreground/80">
+        {step}
+        {pace && <span className={cn("font-medium", pace.className)}> · {pace.text}</span>}
       </span>
+      {details.length > 0 && (
+        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+          {details.join(" · ")}
+        </span>
+      )}
     </span>
   );
 }

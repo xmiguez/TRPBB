@@ -43,6 +43,8 @@ type TripPlannerProps = {
   onDestination: (place: TripPlace | null) => void;
   onPickTarget: (target: PickTarget | null) => void;
   onSelect: (plan: TripPlan | null, focusMap?: boolean) => void;
+  /** Live times of the selected plan, so a collapsed panel can keep showing them. */
+  onTimes?: (times: PlanTimes | null) => void;
 };
 
 export function TripPlanner({
@@ -54,6 +56,7 @@ export function TripPlanner({
   onDestination,
   onPickTarget,
   onSelect,
+  onTimes,
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -71,6 +74,11 @@ export function TripPlanner({
     }
     return next;
   }, [arrivals.byPlan, plans]);
+  const selectedTimes = selectedId ? (timings[selectedId] ?? null) : null;
+  const onTimesRef = useLatest(onTimes);
+  useEffect(() => {
+    onTimesRef.current?.(selectedTimes);
+  }, [selectedTimes, onTimesRef]);
   const searchKey = `${origin?.id ?? ""}|${destination?.id ?? ""}`;
   const [showAllFor, setShowAllFor] = useState<string | null>(null);
   const showAll = showAllFor === searchKey;
@@ -383,7 +391,7 @@ function LineBadge({ code, color }: { code: string; color: string }) {
   );
 }
 
-function planServiceStatus(plan: TripPlan, arrival?: PlanTimes): ServiceStatus {
+export function planServiceStatus(plan: TripPlan, arrival?: PlanTimes): ServiceStatus {
   let open: ServiceStatus | null = null;
   for (const leg of plan.legs) {
     const status = serviceStatusOf(leg.serviceId);
@@ -398,7 +406,7 @@ function planServiceStatus(plan: TripPlan, arrival?: PlanTimes): ServiceStatus {
   return open ?? { state: "unknown" };
 }
 
-function planNotice(
+export function planNotice(
   plan: TripPlan,
   arrival?: PlanTimes
 ): { text: string; className: string } | null {
@@ -427,7 +435,25 @@ function planNotice(
   return null;
 }
 
-function leaveMessage(seconds: number, vehicle: "micro" | "tren" = "micro") {
+/** Whether the walk to the boarding point still beats the vehicle, given the seconds left to leave. */
+export function walkPace(
+  plan: TripPlan,
+  leaveSeconds: number | null
+): { text: string; className: string } | null {
+  if (leaveSeconds == null || plan.boardWalk < 25) return null;
+  if (leaveSeconds >= 120) {
+    return { text: "vas con tiempo", className: "text-emerald-700 dark:text-emerald-400" };
+  }
+  if (leaveSeconds >= 20) {
+    return { text: "justo a tiempo, camina directo", className: "text-amber-700 dark:text-amber-400" };
+  }
+  if (leaveSeconds >= -30) {
+    return { text: "apura el paso", className: "text-rose-700 dark:text-rose-400" };
+  }
+  return { text: "no alcanzas, toma la siguiente", className: "text-rose-700 dark:text-rose-400" };
+}
+
+export function leaveMessage(seconds: number, vehicle: "micro" | "tren" = "micro") {
   if (seconds < -30) {
     return `Si sales ahora no alcanzas ${vehicle === "tren" ? "este tren" : "esta micro"}; tomarías ${vehicle === "tren" ? "el siguiente" : "la siguiente"}`;
   }
@@ -482,14 +508,14 @@ function PlanStep({
 const REFRESH_MS = 15_000;
 const NO_PLACES: TripPlace[] = [];
 
-function formatWait(seconds: number) {
+export function formatWait(seconds: number) {
   const minutes = Math.max(0, Math.round(seconds / 60));
   if (minutes < 1) return "ahora";
   if (minutes === 1) return "1 min";
   return `${minutes} min`;
 }
 
-function formatClock(fromSeconds: number, computedAt: number) {
+export function formatClock(fromSeconds: number, computedAt: number) {
   const at = new Date(computedAt + fromSeconds * 1000);
   return at.toLocaleTimeString("es-CL", {
     hour: "2-digit",
