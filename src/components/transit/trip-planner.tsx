@@ -1,7 +1,7 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ArrowUpDown, Flag, Loader2, LocateFixed, MousePointer2, Share2 } from "lucide-react";
+import { ArrowUpDown, ChevronRight, Flag, Loader2, LocateFixed, MousePointer2, Share2 } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
 import {
@@ -306,38 +306,43 @@ function PlanSummary({
 }) {
   const [first, second] = plan.legs;
   const alight = second ?? first;
+  const notice = planNotice(plan, arrival);
+  const stops = plan.legs.reduce((total, leg) => total + leg.stopCount, 0);
+  const details = [
+    arrival ? `llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
+    arrival?.waitSeconds != null ? `próxima en ${formatWait(arrival.waitSeconds)}` : null,
+    `${stops} paradas`,
+    plan.walkMeters > 0 ? `${plan.walkMeters} m a pie` : null,
+  ].filter(Boolean);
+
   return (
     <span className="block">
-      <span className="flex items-center gap-1.5 text-sm font-medium">
-        <span
-          className="rounded-md px-1.5 py-0.5 text-[11px] text-white"
-          style={{ backgroundColor: first.color }}
-        >
-          {first.code}
+      <span className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5">
+          <LineBadge code={first.code} color={first.color} />
+          {second && (
+            <>
+              <ChevronRight className="size-3 text-muted-foreground/60" />
+              <LineBadge code={second.code} color={second.color} />
+            </>
+          )}
         </span>
-        {second && (
-          <>
-            <ArrowRight className="size-3.5 text-muted-foreground" />
-            <span
-              className="rounded-md px-1.5 py-0.5 text-[11px] text-white"
-              style={{ backgroundColor: second.color }}
-            >
-              {second.code}
-            </span>
-          </>
+        {notice && (
+          <span className={cn("shrink-0 text-[12px] font-medium", notice.className)}>
+            {notice.text}
+          </span>
         )}
-        <span className="truncate text-muted-foreground">
-          {operatorForLine(first.code)}
-          {second ? ` + ${operatorForLine(second.code)}` : ""} · hacia{" "}
-          {second ? second.headsign : first.headsign}
-        </span>
       </span>
-      <span className="mt-1.5 flex flex-col gap-0.5">
+      <span className="mt-1 block truncate text-[11px] text-muted-foreground">
+        {details.join(" · ")}
+      </span>
+      <span className="mt-2 block">
         <PlanStep
           color={first.color}
           label="Sube"
           name={first.boardName}
           walk={plan.boardWalk}
+          first
         />
         {second && (
           <PlanStep
@@ -346,7 +351,7 @@ function PlanSummary({
             name={
               first.alightName === second.boardName
                 ? first.alightName
-                : `${first.alightName} → ${second.boardName}`
+                : `${first.alightName} → ${second.boardName}`.replace(" → ", "\n→ ")
             }
             walk={plan.transferWalk}
           />
@@ -356,18 +361,24 @@ function PlanSummary({
           label="Baja"
           name={alight.alightName}
           walk={plan.alightWalk}
+          last
         />
       </span>
-      <span className="mt-1 block text-[11px] text-muted-foreground">
-        {plan.legs.reduce((total, leg) => total + leg.stopCount, 0)} paradas
-        {plan.walkMeters > 0 ? ` · ${plan.walkMeters} m a pie` : ""}
-        {arrival
-          ? arrival.waitSeconds != null
-            ? ` · próxima ${formatWait(arrival.waitSeconds)} · llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}`
-            : ` · llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}`
-          : ""}
+      <span className="mt-1.5 block truncate text-[10px] text-muted-foreground/60">
+        {operatorForLine(first.code)}
+        {second ? ` · ${operatorForLine(second.code)}` : ""} · hacia {alight.headsign}
       </span>
-      <PlanNotice plan={plan} arrival={arrival} />
+    </span>
+  );
+}
+
+function LineBadge({ code, color }: { code: string; color: string }) {
+  return (
+    <span
+      className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white"
+      style={{ backgroundColor: color }}
+    >
+      {code}
     </span>
   );
 }
@@ -387,45 +398,31 @@ function planServiceStatus(plan: TripPlan, arrival?: PlanTimes): ServiceStatus {
   return open ?? { state: "unknown" };
 }
 
-function PlanNotice({ plan, arrival }: { plan: TripPlan; arrival?: PlanTimes }) {
+function planNotice(
+  plan: TripPlan,
+  arrival?: PlanTimes
+): { text: string; className: string } | null {
   const status = planServiceStatus(plan, arrival);
   const leave = arrival?.leaveInSeconds;
+  const warn = "text-amber-700 dark:text-amber-400";
 
-  if (status.state === "closed") {
-    return (
-      <span className="mt-1 block text-[11px] font-medium text-amber-700 dark:text-amber-400">
-        {describeStatus(status)}
-      </span>
-    );
-  }
+  if (status.state === "closed") return { text: describeStatus(status) ?? "", className: warn };
   const vehicle = plan.legs[0].mode === "train" ? "tren" : "micro";
   if (leave != null) {
-    return (
-      <span
-        className={cn(
-          "mt-1 block text-[11px] font-medium",
-          leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"
-        )}
-      >
-        {leaveMessage(leave, vehicle)}
-      </span>
-    );
+    return {
+      text: leaveMessage(leave, vehicle),
+      className:
+        leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400",
+    };
   }
   if (status.state === "open" && status.closingSoon) {
-    return (
-      <span className="mt-1 block text-[11px] font-medium text-amber-700 dark:text-amber-400">
-        {describeStatus(status)}
-      </span>
-    );
+    return { text: describeStatus(status) ?? "", className: warn };
   }
   if (arrival && arrival.waitSeconds == null && status.state === "open") {
-    return (
-      <span className="mt-1 block text-[11px] text-muted-foreground">
-        {vehicle === "tren"
-          ? "No quedan trenes hoy en este tramo"
-          : "Sin micros reportando en este momento · hora estimada"}
-      </span>
-    );
+    return {
+      text: vehicle === "tren" ? "Sin más trenes hoy" : "Hora estimada",
+      className: "text-muted-foreground font-normal",
+    };
   }
   return null;
 }
@@ -443,26 +440,41 @@ function PlanStep({
   label,
   name,
   walk = 0,
+  first = false,
+  last = false,
 }: {
   color: string;
   label: string;
   name: string;
   walk?: number;
+  first?: boolean;
+  last?: boolean;
 }) {
   return (
-    <span className="flex min-w-0 items-baseline gap-2 text-[12px] leading-snug">
-      <span
-        className="w-[3.25rem] shrink-0 text-[10px] font-semibold tracking-wide"
-        style={{ color }}
-      >
-        {label}
+    <span className="flex min-w-0 gap-2.5">
+      <span className="relative flex w-2 shrink-0 justify-center">
+        <span
+          className={cn(
+            "absolute left-1/2 w-px -translate-x-1/2 bg-border",
+            first ? "top-2.5 bottom-0" : last ? "top-0 h-2.5" : "inset-y-0"
+          )}
+        />
+        <span
+          className="relative mt-[5px] size-2 rounded-full ring-2 ring-background"
+          style={{ backgroundColor: color }}
+        />
       </span>
-      <span className="min-w-0 truncate text-muted-foreground">{name}</span>
-      {walk >= 25 && (
-        <span className="shrink-0 text-[10px] text-muted-foreground/70">
-          a {walk} m · {Math.max(1, Math.round(walkSeconds(walk) / 60))} min
+      <span className={cn("flex min-w-0 flex-1 items-start gap-2 text-[12px] leading-snug", !last && "pb-1.5")}>
+        <span className="min-w-0 flex-1 break-words">
+          <span className="whitespace-pre-line text-foreground/90">{name}</span>
+          <span className="ml-1.5 whitespace-nowrap text-[10px] text-muted-foreground">{label}</span>
         </span>
-      )}
+        {walk >= 25 && (
+          <span className="shrink-0 whitespace-nowrap pt-px text-[10px] text-muted-foreground/70">
+            {Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie
+          </span>
+        )}
+      </span>
     </span>
   );
 }
@@ -719,7 +731,7 @@ function PlaceField({
     if (quickPlaces.some((item) => item.id === place.id)) continue;
     quickPlaces.push({ ...place, hint: "Reciente" });
   }
-  const visible = typed ? suggestions.slice(0, 10) : quickPlaces.slice(0, 6);
+  const visible = typed ? suggestions.slice(0, 10) : quickPlaces;
   const showList = open && (typed || quickPlaces.length > 0);
 
   const pick = (place: TripPlace) => {
@@ -853,7 +865,12 @@ function PlaceField({
         )
       )}
       {showList && (
-        <ul className="max-h-56 overflow-y-auto md:max-h-72 rounded-lg border border-border/80 bg-background">
+        <ul
+          className={cn(
+            "overflow-y-auto overscroll-contain rounded-lg border border-border/80 bg-background",
+            typed ? "max-h-56 md:max-h-72" : "max-h-36"
+          )}
+        >
           {visible.length === 0 ? (
             <li className="px-3 py-2 text-xs text-muted-foreground">
               {searching ? "Buscando dirección…" : "Sin coincidencias"}
@@ -863,12 +880,22 @@ function PlaceField({
               <li key={place.id}>
                 <button
                   type="button"
-                  className="w-full px-3 py-2 text-left transition-colors duration-200 hover:bg-muted"
+                  className={cn(
+                    "w-full px-3 text-left transition-colors duration-200 hover:bg-muted",
+                    typed ? "py-2" : "flex items-baseline gap-2 py-1.5"
+                  )}
                   onClick={() => pick(place)}
                 >
-                  <span className="block truncate text-sm">{place.label}</span>
+                  <span className={cn("truncate text-sm", typed ? "block" : "min-w-0 flex-1")}>
+                    {place.label}
+                  </span>
                   {place.hint && (
-                    <span className="block truncate text-[11px] text-muted-foreground">
+                    <span
+                      className={cn(
+                        "truncate text-[11px] text-muted-foreground",
+                        typed ? "block" : "shrink-0"
+                      )}
+                    >
                       {place.hint}
                     </span>
                   )}

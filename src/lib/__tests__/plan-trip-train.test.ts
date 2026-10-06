@@ -34,6 +34,22 @@ describe("planificador con Biotren", () => {
     expect(estimatePlanTimes(combo!, null, null, MONDAY_10AM).reporting).toBe(true);
   });
 
+  it("ofrece tren y micro cuando el destino queda lejos de la estación", () => {
+    const concepcion = station("Concepción");
+    const destination: TripPlace = {
+      id: "test:lejos",
+      label: "Destino a 1,4 km de la estación",
+      lat: concepcion.lat + 0.011,
+      lng: concepcion.lng + 0.007,
+    };
+    const plans = planTrips(station("Los Canelos"), destination, MONDAY_10AM);
+    const combined = plans.find(
+      (plan) => plan.legs.length === 2 && plan.legs[0].mode === "train" && !plan.legs[1].mode
+    );
+    expect(combined).toBeTruthy();
+    expect(combined!.alightWalk).toBeLessThan(600);
+  });
+
   it("de madrugada espera el primer tren y de noche ya no quedan", () => {
     const plans = planTrips(station("Hualqui"), station("Mercado"));
     const train = plans.find((plan) => plan.legs[0].mode === "train")!;

@@ -1,4 +1,4 @@
-import { visitsOfStop, type MapStop, type StopLine } from "@/lib/map-stops";
+import { isPathStop, visitsOfStop, type MapStop, type StopLine } from "@/lib/map-stops";
 import { approachSpeed, type SpeedProfile } from "@/lib/learned-speed";
 import { busEtaSeconds, metersUntilBoard } from "@/lib/plan-trip";
 import { locateOnPath } from "@/lib/predict-bus";
@@ -8,6 +8,7 @@ import type { LiveBus } from "@/lib/types";
 const DEFAULT_BUS_MPS = 5.5;
 const ON_PATH_M = 180;
 const PASSED_M = 40;
+const ON_STOP_PATH_M = 30;
 
 export type StopArrival = {
   plate: string;
@@ -23,10 +24,12 @@ export function arrivalsAtStop(
   now = Date.now(),
   profile?: SpeedProfile
 ): StopArrival[] {
+  const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
+  if (isPathStop(stop.id)) return arrivalsAlongPath(line, stop, buses, now, speed);
+
   const visits = visitsOfStop(line.serviceId, stop.id);
   if (visits.length === 0) return [];
 
-  const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
   const arrivals: StopArrival[] = [];
   for (const bus of buses) {
     let nearest: number | null = null;
@@ -39,6 +42,35 @@ export function arrivalsAtStop(
       plate: bus.plate,
       meters: Math.round(nearest),
       seconds: Math.round(busEtaSeconds(nearest, bus.seenAt, now, speed)),
+    });
+  }
+  return arrivals.sort((a, b) => a.seconds - b.seconds);
+}
+
+/** Stops that sit between two GTFS stops: distance is measured along the route's road path. */
+function arrivalsAlongPath(
+  line: StopLine,
+  stop: MapStop,
+  buses: LiveBus[],
+  now: number,
+  speed: number
+): StopArrival[] {
+  const path = pathIndexForService(line.serviceId);
+  if (!path) return [];
+  const target = locateOnPath(path, stop);
+  if (target.dist > ON_STOP_PATH_M) return [];
+
+  const arrivals: StopArrival[] = [];
+  for (const bus of buses) {
+    const located = locateOnPath(path, bus);
+    if (located.dist > ON_PATH_M) continue;
+    const remaining = target.along - located.along;
+    if (remaining < -PASSED_M) continue;
+    const meters = Math.max(0, remaining);
+    arrivals.push({
+      plate: bus.plate,
+      meters: Math.round(meters),
+      seconds: Math.round(busEtaSeconds(meters, bus.seenAt, now, speed)),
     });
   }
   return arrivals.sort((a, b) => a.seconds - b.seconds);

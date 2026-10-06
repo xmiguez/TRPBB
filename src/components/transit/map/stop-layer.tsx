@@ -9,7 +9,7 @@ import {
   type LeafletMouseEvent,
 } from "leaflet";
 import { useMap } from "react-leaflet";
-import { MAP_STOPS, stopsForService, type MapStop } from "@/lib/map-stops";
+import { MAP_STOPS, OSM_STOPS, stopsForService, type MapStop } from "@/lib/map-stops";
 import { BUS_LINES } from "@/lib/routes";
 import type { RouteVariant } from "@/lib/types";
 import { useCoarsePointer } from "@/components/transit/map/hooks";
@@ -159,7 +159,7 @@ export function StopLayer({
       }
 
       if (zoom >= CONTEXT_ZOOM) {
-        for (const stop of [...MAP_STOPS, ...TRAIN_STATIONS]) {
+        for (const stop of [...MAP_STOPS, ...OSM_STOPS, ...TRAIN_STATIONS]) {
           if (wanted.has(stop.id)) continue;
           if (!bounds.contains([stop.lat, stop.lng])) continue;
           wanted.set(stop.id, { stop, kind: "context" });

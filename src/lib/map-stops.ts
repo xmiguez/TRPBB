@@ -1,4 +1,6 @@
 import plannerIndex from "@/data/planner-index.json";
+import osmStops from "@/data/osm-stops.json";
+import osmStopServices from "@/data/osm-stop-services.json";
 
 type StopTuple = [string, string, number, number];
 
@@ -61,7 +63,42 @@ export const MAP_STOPS: MapStop[] = index.stops.map((stop, stopIndex) => ({
   ),
 }));
 
-const stopById = new Map(MAP_STOPS.map((stop) => [stop.id, stop]));
+/**
+ * Servicios que pasan por paraderos de OSM que el GTFS no trae, según el trazado de cada
+ * recorrido (scripts/link-osm-stops.mjs). Sus llegadas se calculan sobre el trazado.
+ */
+const OSM_SERVICES = osmStopServices as Record<string, string[]>;
+
+const serviceLines = new Map<string, StopLine>(
+  index.services.map((service) => [
+    service.id,
+    {
+      serviceId: service.id,
+      code: service.code,
+      direction: service.direction,
+      headsign: service.headsign,
+      color: service.color,
+    },
+  ])
+);
+
+/** Paraderos de OpenStreetMap que el GTFS no trae. */
+export const OSM_STOPS: MapStop[] = (osmStops as StopTuple[]).map((stop) => ({
+  id: stop[0],
+  name: stop[1],
+  lat: stop[2],
+  lng: stop[3],
+  lines: (OSM_SERVICES[stop[0]] ?? [])
+    .flatMap((serviceId) => serviceLines.get(serviceId) ?? [])
+    .sort((a, b) => a.code.localeCompare(b.code, "es", { numeric: true })),
+}));
+
+/** Paradero sin posición en la secuencia GTFS: sus llegadas se miden sobre el trazado. */
+export function isPathStop(stopId: string) {
+  return stopId in OSM_SERVICES;
+}
+
+const stopById = new Map([...MAP_STOPS, ...OSM_STOPS].map((stop) => [stop.id, stop]));
 
 export function findStop(stopId: string) {
   return stopById.get(stopId);
@@ -122,7 +159,7 @@ export type NearbyStop = { stop: MapStop; meters: number };
 /** Stops with at least one service around a point, closest first. */
 export function nearbyStops(lat: number, lng: number, limit = 6, maxMeters = 600): NearbyStop[] {
   const found: NearbyStop[] = [];
-  for (const stop of MAP_STOPS) {
+  for (const stop of [...MAP_STOPS, ...OSM_STOPS]) {
     if (stop.lines.length === 0) continue;
     const meters = metersBetween(lat, lng, stop.lat, stop.lng);
     if (meters <= maxMeters) found.push({ stop, meters: Math.round(meters) });

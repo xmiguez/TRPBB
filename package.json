@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "import:routes": "node scripts/import-gran-concepcion.mjs",
-    "optimize:data": "node scripts/optimize-lines.mjs"
+    "optimize:data": "node scripts/optimize-lines.mjs",
+    "import:osm-stops": "node scripts/import-osm-stops.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",

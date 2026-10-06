@@ -239,7 +239,7 @@ describe("planTrips", () => {
       expect(viaConcepcion.length).toBeGreaterThan(0);
       const right = viaConcepcion.find((plan) => plan.transferWalk! < 50);
       expect(right).toBeDefined();
-      for (const plan of viaConcepcion) expect(plan.transferWalk).toBeLessThanOrEqual(350);
+      for (const plan of viaConcepcion) expect(plan.transferWalk).toBeLessThanOrEqual(600);
       expect(viaConcepcion.some((plan) => estimatePlanTimes(plan, null, null, evening).reporting)).toBe(true);
     });
 

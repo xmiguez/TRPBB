@@ -133,6 +133,14 @@ export function RouteMapView({
     setHandledStopRequest(stopRequest.nonce);
     setSelectedStop(stopRequest.stop);
   }
+  // One camera owner at a time: a bus focus, a stop request or a new route frame
+  // takes the camera from GPS following until the user asks for it back.
+  const cameraClaim = `${focusPlate ?? ""}|${cameraToken}|${stopRequest?.nonce ?? 0}`;
+  const [seenClaim, setSeenClaim] = useState(cameraClaim);
+  if (cameraClaim !== seenClaim) {
+    setSeenClaim(cameraClaim);
+    if (followUser) setFollowUser(false);
+  }
   const skipMapClear = useRef(false);
   const mapRef = useRef<LeafletMap | null>(null);
   const coarsePointer = useCoarsePointer();
@@ -307,6 +315,7 @@ export function RouteMapView({
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
           skipFit={Boolean(focusPlate)}
+          paused={tracking && followUser}
           sheetKey={sheetKey}
         />
         <MapCursor picking={Boolean(pickTarget)} />

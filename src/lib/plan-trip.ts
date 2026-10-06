@@ -8,6 +8,7 @@ import {
   nextTrainRide,
   santiagoSeconds,
   trainServices,
+  trainWaitSeconds,
   typicalTrainSeconds,
 } from "@/lib/scheduled-trains";
 
@@ -65,7 +66,8 @@ const TIE_SECONDS_PER_METER = 0.05;
 const MAX_TRANSFER_BOARDS = 3;
 const TRANSFER_WALK_METERS = 150;
 // Getting off at a station, the buses worth looking for are the ones around it, not only at its door.
-const STATION_TRANSFER_WALK_METERS = 350;
+const STATION_TRANSFER_WALK_METERS = 600;
+const LONG_FINAL_WALK_METERS = 600;
 const MAX_DIRECT_PLANS = 30;
 const MAX_CLOSE_DIRECT_PLANS = 3;
 const CLOSE_BOARD_METERS = 100;
@@ -188,8 +190,11 @@ const BUS_MPS = 5.5;
  */
 const WALK_DETOUR = 1.2;
 const WALK_MPS = 1.3 / WALK_DETOUR;
-/** Be on the platform this long before the published departure (gates, finding the platform). */
-const TRAIN_BOARD_BUFFER_S = 120;
+/**
+ * Be on the platform this long before the published departure. The train is already standing
+ * at the station for at least a minute before it leaves, so this only covers the way in.
+ */
+const TRAIN_BOARD_BUFFER_S = 45;
 /** From the train stopping to being out of the station and walking. */
 const TRAIN_EXIT_S = 60;
 
@@ -325,6 +330,31 @@ function alongRange(leg: TripLeg) {
 
 const TRAIN_HEADWAY_S = 900;
 const TRAIN_FALLBACK_MPS = 9;
+
+const boardWaitCache = new Map<string, number>();
+
+/**
+ * Real wait for the next train that serves this boarding and alighting station, so a line whose
+ * trains are hours away (or finished for the day) ranks below one leaving soon. The
+ * timetable is not uniform, so a fixed headway ranks trains wrongly.
+ */
+function trainBoardWait(
+  service: PlannerService,
+  boardSeq: number,
+  alightSeq: number,
+  boardWalk: number,
+  now: number
+) {
+  const key = `${service.id}:${boardSeq}:${alightSeq}:${boardWalk}:${Math.floor(now / 30_000)}`;
+  const cached = boardWaitCache.get(key);
+  if (cached != null) return cached;
+  const wait =
+    trainWaitSeconds(service.id, boardSeq, alightSeq, boardWalk / WALK_MPS + TRAIN_BOARD_BUFFER_S, now) ??
+    CLOSED_PENALTY_S;
+  if (boardWaitCache.size > 5_000) boardWaitCache.clear();
+  boardWaitCache.set(key, wait);
+  return wait;
+}
 
 function rideSeconds(leg: TripLeg, profile?: SpeedProfile) {
   if (leg.mode === "train") {
@@ -617,12 +647,15 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
         const boardWalk = Math.round(board.meters);
         const alightWalk = Math.round(alight.meters);
         const walk = boardWalk + alightWalk;
+        const train = service.mode === "train";
         const score = tripScore(
           boardWalk,
           alightWalk,
           rideEstimate(service, board.seq, alight.seq),
-          rideEstimate(service, earliestBoard, board.seq),
-          service.mode === "train" ? TRAIN_HEADWAY_S : DEFAULT_HEADWAY_S
+          train ? 0 : rideEstimate(service, earliestBoard, board.seq),
+          train
+            ? trainBoardWait(service, board.seq, alight.seq, boardWalk, now)
+            : DEFAULT_HEADWAY_S
         );
         if (!best || score < best.score) {
           best = { score, walk, board: board.seq, alight: alight.seq, boardWalk, alightWalk };
@@ -662,6 +695,11 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
   ];
 
   const directCodes = new Set(directPlans.map((plan) => plan.legs[0].code));
+  // A direct line that leaves a long walk at the end (a train station far from the destination)
+  // is still worth combining with a bus for the last stretch.
+  const longFinalWalk = new Set(
+    directPlans.filter((plan) => plan.alightWalk > LONG_FINAL_WALK_METERS).map((plan) => plan.legs[0].code)
+  );
   const alightOptions = index.services.map((service) => nearby(service, to, reach));
   type TransferCandidate = {
     score: number;
@@ -678,7 +716,7 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
   const bestTransfers = new Map<string, TransferCandidate>();
 
   index.services.forEach((service, serviceIndex) => {
-    if (directCodes.has(service.code)) return;
+    if (directCodes.has(service.code) && !longFinalWalk.has(service.code)) return;
     const boards = nearby(service, from, reach)
       .sort((a, b) => a.meters - b.meters)
       .slice(0, MAX_TRANSFER_BOARDS);
@@ -714,6 +752,10 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
             const boardWalk = Math.round(board.meters);
             const alightWalk = Math.round(alight.meters);
             const changeWalk = Math.round(changeMeters);
+            const trainFirst = service.mode === "train";
+            const firstWait = trainFirst
+              ? trainBoardWait(service, board.seq, seq, boardWalk, now)
+              : DEFAULT_HEADWAY_S;
             const score =
               tripScore(
                 boardWalk,
@@ -722,8 +764,8 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
                   rideEstimate(next, visit.seq, alight.seq) +
                   TRANSFER_BUFFER_S +
                   changeWalk / WALK_MPS,
-                rideEstimate(service, earliestBoard, board.seq),
-                service.mode === "train" ? TRAIN_HEADWAY_S : DEFAULT_HEADWAY_S
+                trainFirst ? 0 : rideEstimate(service, earliestBoard, board.seq),
+                firstWait
               ) +
               changeWalk * TIE_SECONDS_PER_METER;
             const key = `${service.code}>${next.code}`;
@@ -733,8 +775,9 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
             // below the ones that still run, instead of filling the short list of options.
             const boardsIn = Math.max(
               boardWalk / WALK_MPS,
-              (service.mode === "train" ? TRAIN_HEADWAY_S : DEFAULT_HEADWAY_S) +
-                rideEstimate(service, earliestBoard, board.seq)
+              trainFirst
+                ? firstWait
+                : DEFAULT_HEADWAY_S + rideEstimate(service, earliestBoard, board.seq)
             );
             const changeIn = boardsIn + rideEstimate(service, board.seq, seq) + changeWalk / WALK_MPS;
             const penalty =

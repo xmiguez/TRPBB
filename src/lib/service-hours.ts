@@ -1,4 +1,5 @@
 import { BUS_LINES } from "@/lib/routes";
+import { trainSchedule } from "@/lib/scheduled-trains";
 
 export type ServiceWindow = { days: number[]; start: number; end: number };
 
@@ -110,7 +111,11 @@ export function describeStatus(status: ServiceStatus) {
 
 const scheduleByService = new Map<string, string>();
 for (const line of BUS_LINES) {
-  for (const variant of line.variants) scheduleByService.set(variant.id, variant.schedule);
+  for (const variant of line.variants) {
+    // The line-wide text published for trains is approximate; the timetable has the real first and last trains.
+    const real = line.mode === "train" ? trainSchedule(variant.id) : null;
+    scheduleByService.set(variant.id, real ?? variant.schedule);
+  }
 }
 
 export function scheduleOfService(serviceId: string) {

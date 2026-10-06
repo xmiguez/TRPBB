@@ -21,6 +21,9 @@ const TIMETABLE = timetable as Record<string, Record<"I" | "R", Train[]>>;
 
 const clock = new Intl.DateTimeFormat("en-GB", {
   timeZone: "America/Santiago",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
   weekday: "short",
   hour: "2-digit",
   minute: "2-digit",
@@ -28,9 +31,29 @@ const clock = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
+/**
+ * Chilean public holidays (yyyy-mm-dd): the Biotren runs its Sunday timetable on them.
+ * Update each year from the official calendar; a date missing here is read as a normal day.
+ */
+const HOLIDAYS = new Set([
+  "2026-10-12",
+  "2026-10-31",
+  "2026-11-01",
+  "2026-12-08",
+  "2026-12-25",
+  "2027-01-01",
+]);
+
 function santiagoNow(at: number) {
   const parts = Object.fromEntries(clock.formatToParts(at).map((part) => [part.type, part.value]));
-  const day: DayKind = parts.weekday === "Sat" ? "S" : parts.weekday === "Sun" ? "D" : "L-V";
+  const dateKey = `${parts.year}-${parts.month}-${parts.day}`;
+  // A holiday on a weekday follows the Sunday timetable; Saturdays keep their own.
+  const day: DayKind =
+    parts.weekday === "Sat"
+      ? "S"
+      : parts.weekday === "Sun" || HOLIDAYS.has(dateKey)
+        ? "D"
+        : "L-V";
   const seconds = Number(parts.hour) * 3600 + Number(parts.minute) * 60 + Number(parts.second);
   return { day, seconds };
 }
@@ -234,6 +257,49 @@ export function nextTrainRide(
     }
   }
   return best;
+}
+
+/**
+ * Seconds from `at` until the next train leaves `boardSeq` toward `alightSeq`, for a traveler who
+ * is ready `readyInSec` from now. Null when no train is left that day.
+ */
+export function trainWaitSeconds(
+  serviceId: string,
+  boardSeq: number,
+  alightSeq: number,
+  readyInSec: number,
+  at = Date.now()
+) {
+  const { seconds } = santiagoNow(at);
+  const ride = nextTrainRide(serviceId, boardSeq, alightSeq, seconds + readyInSec, at);
+  return ride ? ride.departSec - seconds : null;
+}
+
+const DAY_WINDOWS: [DayKind, string][] = [
+  ["L-V", "Lun–Vie"],
+  ["S", "Sáb"],
+  ["D", "Dom"],
+];
+
+/** Service windows ("Lun–Vie 06:20–22:48 · …") taken from the real timetable of a train direction. */
+export function trainSchedule(serviceId: string) {
+  const trains = trainsOf(serviceId);
+  if (trains.length === 0) return null;
+  const parts: string[] = [];
+  for (const [kind, name] of DAY_WINDOWS) {
+    let start = Infinity;
+    let end = -Infinity;
+    for (const train of trains) {
+      if (!train.days.includes(kind)) continue;
+      for (const minute of [...train.a, ...train.d]) {
+        if (minute == null) continue;
+        start = Math.min(start, minute);
+        end = Math.max(end, minute);
+      }
+    }
+    if (Number.isFinite(start)) parts.push(`${name} ${label(start)}–${label(end)}`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 /** Ride time of a typical full run, used to compare trains with buses before a departure is known. */

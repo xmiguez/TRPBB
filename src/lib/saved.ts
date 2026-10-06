@@ -6,7 +6,7 @@ import type { TripPlace } from "@/lib/plan-trip";
 export type SavedSlot = "casa" | "trabajo";
 export const SLOT_LABEL: Record<SavedSlot, string> = { casa: "Casa", trabajo: "Trabajo" };
 
-const MAX_RECENTS = 6;
+const MAX_RECENTS = 10;
 
 export const savedPlacesStore = createLocalStore<Partial<Record<SavedSlot, TripPlace>>>(
   "trpbb:saved-places",

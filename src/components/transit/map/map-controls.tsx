@@ -327,11 +327,14 @@ export function MapFrame({
   positions,
   cameraToken,
   skipFit = false,
+  paused = false,
   sheetKey = "",
 }: {
   positions: LatLngExpression[];
   cameraToken: string;
   skipFit?: boolean;
+  /** The camera belongs to GPS following, so framing and sheet shifts stand down. */
+  paused?: boolean;
   /** Changes whenever the sheet/panel over the map opens or closes. */
   sheetKey?: string;
 }) {
@@ -339,6 +342,7 @@ export function MapFrame({
   const userMoved = useRef(false);
   const programmatic = useRef(false);
   const positionsRef = useLatest(positions);
+  const pausedRef = useLatest(paused);
 
   useEffect(() => {
     const container = map.getContainer();
@@ -388,13 +392,13 @@ export function MapFrame({
   );
 
   useEffect(() => {
-    if (skipFit) {
+    if (skipFit || pausedRef.current) {
       userMoved.current = true;
       return;
     }
     userMoved.current = false;
     showPositions(positionsRef.current, true);
-  }, [cameraToken, positionsRef, showPositions, skipFit]);
+  }, [cameraToken, pausedRef, positionsRef, showPositions, skipFit]);
 
   useEffect(() => {
     showPositions(positions, false);
@@ -405,6 +409,7 @@ export function MapFrame({
     const insets = readSheetInsets(map.getContainer());
     const previous = lastInsets.current;
     lastInsets.current = insets;
+    if (pausedRef.current) return;
     if (skipFit) {
       if (!previous) return;
       const size = map.getSize();
@@ -424,7 +429,7 @@ export function MapFrame({
     }
     userMoved.current = false;
     showPositions(positionsRef.current, true);
-  }, [map, positionsRef, sheetKey, showPositions, skipFit]);
+  }, [map, pausedRef, positionsRef, sheetKey, showPositions, skipFit]);
 
   return null;
 }

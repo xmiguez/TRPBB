@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { metersBetween } from "@/lib/predict-bus";
 import { BUS_LINES } from "@/lib/routes";
-import { scheduledTrains, stationPassages } from "@/lib/scheduled-trains";
+import { serviceStatusOf } from "@/lib/service-hours";
+import { scheduledTrains, stationPassages, trainSchedule } from "@/lib/scheduled-trains";
 
 // Lunes 5 de octubre de 2026, 07:00 en Santiago (UTC-3).
 const MONDAY_7AM = Date.parse("2026-10-05T07:00:00-03:00");
@@ -47,6 +48,21 @@ describe("itinerario del Biotren", () => {
     expect(distanceAt("06:52:05")).toBeLessThan(15);
     expect(distanceAt("06:52:59")).toBeLessThan(15);
     expect(distanceAt("06:53:40")).toBeGreaterThan(50);
+  });
+
+  it("un feriado entre semana usa el itinerario del domingo", () => {
+    const mercado = L1.variants[0].landmarks[0].id;
+    const departures = (date: string) =>
+      stationPassages(mercado, Date.parse(`${date}T06:00:00-03:00`), 50).length;
+    // 12 de octubre de 2026 es lunes feriado: sin los trenes de las 06:31 que corren de lunes a viernes.
+    expect(departures("2026-10-12")).toBe(departures("2026-10-11"));
+    expect(departures("2026-10-12")).toBeLessThan(departures("2026-10-05"));
+  });
+
+  it("el horario de servicio sale del itinerario real", () => {
+    expect(trainSchedule("L2-I")).toMatch(/^Lun–Vie 06:45–23:32/);
+    expect(trainSchedule("L1-R")).toMatch(/^Lun–Vie 06:20–22:48/);
+    expect(serviceStatusOf("L2-I", new Date("2026-10-05T23:00:00-03:00")).state).toBe("open");
   });
 
   it("no hay trenes de madrugada", () => {
