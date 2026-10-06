@@ -6,12 +6,8 @@ import type {
   LeafletMouseEvent,
   Map as LeafletMap,
 } from "leaflet";
-import { Bus, Camera, LocateFixed, X } from "lucide-react";
+import { Bus, LocateFixed, X } from "lucide-react";
 import { WeatherChip } from "@/components/transit/weather-chip";
-import { CameraPanel } from "@/components/transit/camera-panel";
-import { CameraLayer } from "@/components/transit/map/camera-layer";
-import type { TrafficCamera } from "@/lib/cameras";
-import { useCameras } from "@/lib/use-cameras";
 import { MapContainer, Marker, TileLayer } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { LiveBusLayer } from "@/components/transit/map/bus-layer";
@@ -104,6 +100,8 @@ export function RouteMapView({
     showAllBuses &&
     !focusPlate &&
     (fleet.status === "live" || fleet.buses.length > 0);
+  const loadingAll =
+    showAllBuses && (fleet.status === "loading" || fleet.status === "idle");
   const allTrains = useAllScheduledTrains(showAllBuses);
   const mapBuses = useMemo(() => {
     if (focusPlate) {
@@ -122,12 +120,6 @@ export function RouteMapView({
     const road = fleet.status === "live" || fleet.buses.length > 0 ? fleet.buses : buses;
     return [...unique(road), ...unique(allTrains)];
   }, [allTrains, buses, fleet.buses, fleet.status, focusPlate, showAllBuses]);
-  const [showCameras, setShowCameras] = useState(false);
-  const cameras = useCameras(showCameras);
-  const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null);
-  const selectedCamera = cameras.find((camera) => camera.id === selectedCameraId) ?? null;
-  const setSelectedCamera = (camera: TrafficCamera | null) =>
-    setSelectedCameraId(camera?.id ?? null);
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
   const [tracking, setTracking] = useState(false);
   const [followUser, setFollowUser] = useState(false);
@@ -366,18 +358,8 @@ export function RouteMapView({
           onSelect={chooseStop}
           dark={darkMap}
         />
-        {showCameras && (
-          <CameraLayer
-            cameras={cameras}
-            selectedId={selectedCamera?.id ?? null}
-            onSelect={setSelectedCamera}
-          />
-        )}
         <UserLocationLayer location={userLocation} />
       </MapContainer>
-      {showCameras && selectedCamera && !selectedStop && !pickTarget && (
-        <CameraPanel camera={selectedCamera} onClose={() => setSelectedCamera(null)} />
-      )}
 
       {pickTarget && (
         <>
@@ -461,7 +443,7 @@ export function RouteMapView({
         </div>
       )}
       {!selectedStop && !pickTarget && (
-        <WeatherChip className="pointer-events-none absolute top-[calc(3.25rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-[500] flex items-center gap-1.5 rounded-full border border-border/40 bg-background/70 px-3 py-1 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl" />
+        <WeatherChip className="pointer-events-none absolute top-[calc(3rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-[500] flex flex-col items-end" />
       )}
       {selectedStop && (
         <StopPanel
@@ -499,40 +481,26 @@ export function RouteMapView({
           size="icon"
           aria-label={showAllBuses ? "Ocultar micros y trenes" : "Ver todos los buses y trenes"}
           aria-pressed={showAllBuses}
+          aria-busy={loadingAll}
           onClick={() => setShowAllBuses((open) => !open)}
           className={cn(
-            "size-10 rounded-full border-border/40 shadow-none backdrop-blur-xl md:size-8",
+            "relative size-10 rounded-full border-border/40 shadow-none backdrop-blur-xl md:size-8",
             !showAllBuses && "bg-background/70"
           )}
         >
-          <Bus
+          <span
+            aria-hidden
             className={cn(
-              "size-5 md:size-4",
-              showAllBuses && fleet.status === "loading" && "animate-pulse"
+              "pointer-events-none absolute -inset-0.5 rounded-full border-2 border-transparent border-t-current border-r-current/40 transition-opacity duration-300 motion-reduce:animate-none",
+              loadingAll ? "animate-spin opacity-100 delay-150" : "opacity-0"
             )}
           />
-        </Button>
-        {showCameras && cameras.length === 0 && (
-          <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
-            Aún no hay cámaras configuradas.
-          </p>
-        )}
-        <Button
-          type="button"
-          variant={showCameras ? "default" : "outline"}
-          size="icon"
-          aria-label={showCameras ? "Ocultar cámaras" : "Ver cámaras en vivo"}
-          aria-pressed={showCameras}
-          onClick={() => {
-            setShowCameras((open) => !open);
-            setSelectedCamera(null);
-          }}
-          className={cn(
-            "size-10 rounded-full border-border/40 shadow-none backdrop-blur-xl md:size-8",
-            !showCameras && "bg-background/70"
-          )}
-        >
-          <Camera className="size-5 md:size-4" />
+          <Bus
+            className={cn(
+              "size-5 transition-transform duration-300 md:size-4",
+              loadingAll && "scale-90 animate-pulse motion-reduce:animate-none"
+            )}
+          />
         </Button>
         <Button
           type="button"

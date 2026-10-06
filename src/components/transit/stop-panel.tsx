@@ -120,6 +120,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
   const [serverWatches, setServerWatches] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const remoteAlerts = pushSupported();
 
   useEffect(() => {
@@ -181,6 +182,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
         return rest;
       });
       await cancelArrivalWatch(existing);
+      setAlertNotice("Aviso cancelado.");
       return true;
     }
     if (!(await ensureAlertPermission())) {
@@ -201,18 +203,33 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
   };
 
   const toggleWatch = async (serviceId: string) => {
-    if (remoteAlerts && (await toggleRemoteWatch(serviceId))) return;
-    if (watched.has(serviceId)) {
-      setWatched((current) => new Set([...current].filter((id) => id !== serviceId)));
-      return;
+    if (pending.has(serviceId)) return;
+    setPending((current) => new Set(current).add(serviceId));
+    try {
+      if (remoteAlerts && (await toggleRemoteWatch(serviceId))) return;
+      if (watched.has(serviceId)) {
+        setWatched((current) => new Set([...current].filter((id) => id !== serviceId)));
+        setAlertNotice("Aviso cancelado.");
+        return;
+      }
+      if (!(await ensureAlertPermission())) {
+        setAlertNotice("Activa las notificaciones del navegador para recibir avisos.");
+        return;
+      }
+      track("arrival_alert_set", { line: serviceId.split("-")[0] });
+      setAlertNotice(
+        remoteAlerts
+          ? "No se pudo activar el aviso en segundo plano. Te avisaremos a los 3 min solo mientras esta página siga abierta."
+          : "Te avisaremos cuando falten unos 3 min. Mantén esta página abierta."
+      );
+      setWatched((current) => new Set(current).add(serviceId));
+    } finally {
+      setPending((current) => {
+        const rest = new Set(current);
+        rest.delete(serviceId);
+        return rest;
+      });
     }
-    if (!(await ensureAlertPermission())) {
-      setAlertNotice("Activa las notificaciones del navegador para recibir avisos.");
-      return;
-    }
-    track("arrival_alert_set", { line: serviceId.split("-")[0] });
-    setAlertNotice("Te avisaremos cuando falten unos 3 min. Mantén esta página abierta.");
-    setWatched((current) => new Set(current).add(serviceId));
   };
 
   return (
@@ -313,17 +330,20 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
                     type="button"
                     onClick={() => void toggleWatch(line.serviceId)}
                     aria-pressed={isWatched}
+                    aria-busy={pending.has(line.serviceId)}
                     aria-label={
                       isWatched
                         ? `Cancelar aviso de la ${line.code}`
                         : `Avisarme cuando llegue la ${line.code}`
                     }
                     className={cn(
-                      "mt-1 rounded-md p-1.5 transition-colors duration-200 hover:bg-muted max-md:p-2.5",
-                      isWatched ? "text-foreground" : "text-muted-foreground"
+                      "mt-1 flex flex-col items-center gap-0.5 rounded-md p-1.5 transition-colors duration-200 hover:bg-muted max-md:p-2.5",
+                      isWatched ? "bg-foreground/10 text-foreground" : "text-muted-foreground",
+                      pending.has(line.serviceId) && "animate-pulse"
                     )}
                   >
                     {isWatched ? <BellRing className="size-3.5" /> : <Bell className="size-3.5" />}
+                    {isWatched && <span className="text-[9px] font-semibold leading-none">Activo</span>}
                   </button>
                 )}
               </li>

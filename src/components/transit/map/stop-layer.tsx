@@ -12,9 +12,12 @@ import { useMap } from "react-leaflet";
 import { MAP_STOPS, stopsForService, type MapStop } from "@/lib/map-stops";
 import { BUS_LINES } from "@/lib/routes";
 import type { RouteVariant } from "@/lib/types";
+import { useCoarsePointer } from "@/components/transit/map/hooks";
 import { useLatest } from "@/lib/use-latest";
 
 const CONTEXT_ZOOM = 14;
+const ROUTE_STOP_SCALE = 0.8;
+const TOUCH_SCALE = 1.4;
 
 /** Stations of lines outside the bus planner (train): shown on the map, not selectable. */
 function stationStops(variant: RouteVariant): MapStop[] {
@@ -55,13 +58,15 @@ export function StopLayer({
   const colorRef = useLatest(color);
   const variantRef = useLatest(variant);
   const darkRef = useLatest(dark);
+  const coarse = useCoarsePointer();
+  const coarseRef = useLatest(coarse);
   const syncRef = useRef(() => {});
 
   useEffect(() => {
     const group = layerGroup().addTo(map);
     const markers = new Map<string, { stop: MapStop; marker: LeafletCircleMarker }>();
 
-    const styleFor = (kind: "context" | "route" | "endpoint", chosen: boolean, id: string) => {
+    const baseStyle = (kind: "context" | "route" | "endpoint", chosen: boolean, id: string) => {
       const zoom = map.getZoom();
       const close = zoom >= 16;
       const trainTint = TRAIN_TINT.get(id);
@@ -119,6 +124,13 @@ export function StopLayer({
         fillOpacity: darkRef.current ? 0.28 : 0.32,
         bubblingMouseEvents: false as const,
       };
+    };
+
+    const styleFor = (kind: "context" | "route" | "endpoint", chosen: boolean, id: string) => {
+      const style = baseStyle(kind, chosen, id);
+      const onRoute = !chosen && kind !== "context";
+      const scale = (onRoute ? ROUTE_STOP_SCALE : 1) * (coarseRef.current ? TOUCH_SCALE : 1);
+      return { ...style, radius: style.radius * scale };
     };
 
     const sync = () => {
@@ -192,11 +204,11 @@ export function StopLayer({
       map.off("zoomend", sync);
       group.remove();
     };
-  }, [map, colorRef, darkRef, onSelectRef, selectedStopIdRef, variantRef]);
+  }, [map, coarseRef, colorRef, darkRef, onSelectRef, selectedStopIdRef, variantRef]);
 
   useEffect(() => {
     syncRef.current();
-  }, [variant, color, selectedStopId, dark]);
+  }, [variant, color, selectedStopId, dark, coarse]);
 
   return null;
 }

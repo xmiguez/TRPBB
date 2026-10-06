@@ -19,16 +19,6 @@ export function pinIcon(label: string, color: string, mark: "letter" | "chip" = 
   });
 }
 
-export function cameraIcon(selected: boolean) {
-  const fill = selected ? "#e11d48" : "#0f172a";
-  return divIcon({
-    className: "live-bus-icon",
-    iconSize: [26, 26],
-    iconAnchor: [13, 13],
-    html: `<div style="display:flex;width:26px;height:26px;align-items:center;justify-content:center;border-radius:999px;border:2px solid #fff;background:${fill};box-shadow:0 1px 4px rgba(15,23,42,.45)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg></div>`,
-  });
-}
-
 export function fleetBusIcon(bus: Pick<LiveBus, "plate" | "code" | "color">) {
   const color = bus.color ?? "#1e293b";
   const label = bus.code ?? bus.plate;

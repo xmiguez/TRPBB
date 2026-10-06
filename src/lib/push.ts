@@ -3,6 +3,8 @@
 import { ensureAnonymousUser, browserClient } from "@/lib/supabase/browser";
 import { supabaseConfigured, VAPID_PUBLIC_KEY } from "@/lib/supabase/config";
 
+const READY_TIMEOUT_MS = 6_000;
+
 export function pushSupported() {
   return (
     typeof window !== "undefined" &&
@@ -28,7 +30,12 @@ export async function subscribeDevice() {
   const userId = await ensureAnonymousUser();
   if (!supabase || !userId) return false;
 
-  const registration = await navigator.serviceWorker.ready;
+  // `ready` never settles when no service worker is registered (e.g. in development).
+  const registration = await Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), READY_TIMEOUT_MS)),
+  ]);
+  if (!registration) return false;
   const subscription =
     (await registration.pushManager.getSubscription()) ??
     (await registration.pushManager.subscribe({

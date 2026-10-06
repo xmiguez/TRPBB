@@ -28,7 +28,7 @@ function RouteLine({
   const halo = useMemo(
     () => ({
       color: dark ? "#f4f4f5" : "#ffffff",
-      weight: 6,
+      weight: 4.5,
       opacity: dark ? 0.22 : 0.45,
       lineJoin: "round" as const,
       lineCap: "round" as const,
@@ -38,7 +38,7 @@ function RouteLine({
   const line = useMemo(
     () => ({
       color: stroke,
-      weight: walk ? 4 : 3.5,
+      weight: walk ? 3.5 : 2.5,
       opacity: walk ? 0.95 : 0.82,
       dashArray: walk ? "1 8" : undefined,
       lineJoin: "round" as const,

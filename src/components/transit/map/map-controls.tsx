@@ -198,6 +198,7 @@ export function MapCursor({ picking }: { picking: boolean }) {
 }
 
 const BUS_FULL_SIZE_ZOOM = 16;
+const VEHICLE_BOOST = 1.2;
 
 // Markers are fixed-size DOM, so the bus icons read their size from CSS variables
 // that follow the zoom: full size at street level, smaller as the map zooms out.
@@ -219,7 +220,7 @@ export function BusScale() {
     // frame and every variable change restyles every marker on the map.
     const apply = (zoom: number) => {
       const k = 2 ** (0.6 * (zoom - BUS_FULL_SIZE_ZOOM));
-      write("--bus-scale", Math.min(1.25, Math.max(0.5, k)));
+      write("--bus-scale", Math.min(1.5, Math.max(0.6, k * VEHICLE_BOOST)));
       write("--fleet-scale", Math.min(1, Math.max(0.8, k)));
       write("--pin-scale", Math.min(1, Math.max(0.6, k)));
       write("--pin-letter-scale", Math.min(1, Math.max(0.75, k)));

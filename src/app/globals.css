@@ -151,6 +151,12 @@
   }
 }
 
+.leaflet-container path.leaflet-interactive,
+.leaflet-container path.leaflet-interactive:focus,
+.leaflet-container path.leaflet-interactive:focus-visible {
+  outline: none;
+}
+
 .leaflet-container {
   z-index: 0;
   font-family: inherit;
