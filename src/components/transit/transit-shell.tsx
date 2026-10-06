@@ -38,7 +38,7 @@ const WALK_COLOR = "#475569";
 const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
 const SHEET_PLAN_HEIGHT = "min(58dvh, 36rem)";
 const SHEET_PEEK_HEIGHT = "calc(8.25rem + env(safe-area-inset-bottom))";
-const SHEET_PEEK_TRIP_HEIGHT = "calc(9.75rem + env(safe-area-inset-bottom))";
+const SHEET_PEEK_TRIP_HEIGHT = "calc(11rem + env(safe-area-inset-bottom))";
 const SIDE_PANEL_WIDTH = "22.75rem";
 const SWIPE_PX = 24;
 

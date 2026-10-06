@@ -10,6 +10,7 @@ import {
   planServiceStatus,
   walkPace,
 } from "@/components/transit/trip-planner";
+import { operatorForLine } from "@/lib/operators";
 import { orderedStopsOfService } from "@/lib/map-stops";
 import { walkSeconds, type PlanTimes, type TripPlan } from "@/lib/plan-trip";
 import { nextStopOf, progressAtStops } from "@/lib/stop-eta";
@@ -92,6 +93,11 @@ function LineRecap({
             ? "Vuelta"
             : "Ida"}
       </span>
+      {line.mode !== "train" && line.operator && (
+        <span className="mt-0.5 block truncate text-[10px] text-muted-foreground/60">
+          {line.operator}
+        </span>
+      )}
     </span>
   );
 }
@@ -144,6 +150,11 @@ function TripRecap({
         }
       : notice;
 
+  const lineNames = [
+    ...new Set(plan.legs.filter((leg) => leg.mode !== "train").map((leg) => operatorForLine(leg.code))),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const isTrain = first.mode === "train";
   const details = [
     times ? `llegas ${formatClock(times.destSeconds, times.computedAt)}` : null,
@@ -188,6 +199,11 @@ function TripRecap({
       {details.length > 0 && (
         <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
           {details.join(" · ")}
+        </span>
+      )}
+      {lineNames && (
+        <span className="mt-0.5 block truncate text-[10px] text-muted-foreground/60">
+          {lineNames}
         </span>
       )}
     </span>

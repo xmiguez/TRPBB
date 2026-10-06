@@ -40,7 +40,7 @@ export function trainMarkerIcon(label: string, rawBearing: number, color: string
     iconSize: [60, 59],
     iconAnchor: [30, 22],
     html: `<div style="display:flex;width:60px;flex-direction:column;align-items:center;gap:2px;transform:scale(var(--bus-scale,1));transform-origin:30px 22px">
-      <div style="display:flex;width:44px;height:44px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
+      <div data-rot style="display:flex;width:44px;height:44px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
         <svg width="16" height="44" viewBox="-1 0 26 72" aria-hidden="true">
           <rect x="1" y="1" width="22" height="70" rx="9" fill="${color}" stroke="#ffffff" stroke-width="2"/>
           <path d="M4.5 9 Q12 4.5 19.5 9 L18.5 17 H5.5 Z" fill="#0f172a" opacity="0.9"/>
@@ -64,7 +64,7 @@ export function busMarkerIcon(plate: string, rawBearing: number, color: string) 
     iconSize: [60, 53],
     iconAnchor: [30, 19],
     html: `<div style="display:flex;width:60px;flex-direction:column;align-items:center;gap:2px;transform:scale(var(--bus-scale,1));transform-origin:30px 19px">
-      <div style="display:flex;width:38px;height:38px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
+      <div data-rot style="display:flex;width:38px;height:38px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
         <svg width="18" height="38" viewBox="-2 0 28 56" aria-hidden="true">
           <rect x="-0.4" y="10" width="3" height="4.5" rx="1.2" fill="#0f172a"/>
           <rect x="21.4" y="10" width="3" height="4.5" rx="1.2" fill="#0f172a"/>

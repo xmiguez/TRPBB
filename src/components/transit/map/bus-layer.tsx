@@ -142,6 +142,8 @@ const GLIDE_MAX_SPEED = 14;
 const GLIDE_SNAP_M = 600;
 const GLIDE_REST_M = 0.4;
 const GLIDE_HOLD_M = 60;
+const HEADING_LOOKAHEAD_M = 10;
+const HEADING_EASE = 6;
 const METERS_PER_DEG_LAT = 110_540;
 const METERS_PER_DEG_LNG = 111_320;
 
@@ -152,6 +154,11 @@ function useGlide(markerRef: RefObject<LeafletMarker | null>, bus: PredictedBus)
   const target = useRef(bus);
   const shown = useRef({ lat: bus.lat, lng: bus.lng });
   const along = useRef<{ path: PathIndex; value: number; speed: number } | null>(null);
+  const turn = useRef<{ value: number; applied: number; el: HTMLElement | null }>({
+    value: bus.bearing || 0,
+    applied: Number.NaN,
+    el: null,
+  });
 
   useEffect(() => {
     target.current = bus;
@@ -190,6 +197,17 @@ function useGlide(markerRef: RefObject<LeafletMarker | null>, bus: PredictedBus)
         along.current.value = stepped.along;
         along.current.speed = stepped.speed;
         const { point } = pointAlongPath(glide.path, stepped.along);
+        const ahead = pointAlongPath(glide.path, stepped.along + HEADING_LOOKAHEAD_M).heading;
+        const current = turn.current;
+        const diff = ((((ahead - current.value) % 360) + 540) % 360) - 180;
+        const value = current.value + diff * (1 - Math.exp(-dt * HEADING_EASE));
+        const rotor = marker.getElement()?.querySelector<HTMLElement>("[data-rot]") ?? null;
+        if (rotor && (rotor !== current.el || Math.abs(value - current.applied) > 0.5)) {
+          rotor.style.transform = `rotate(${value}deg)`;
+          current.applied = value;
+        }
+        current.value = value;
+        current.el = rotor;
         const moved =
           Math.abs(point.lat - shown.current.lat) > 1e-7 ||
           Math.abs(point.lng - shown.current.lng) > 1e-7;

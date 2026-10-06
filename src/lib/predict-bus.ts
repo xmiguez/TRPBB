@@ -270,7 +270,8 @@ export function predictBus(
   const onPath = path && located && located.dist <= OFF_PATH_M ? { path, located } : null;
 
   if (stopped) {
-    return onPath ? { ...bus, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) } : bus;
+    if (!onPath) return bus;
+    return { ...bus, bearing: onPath.located.heading, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) };
   }
 
   const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
@@ -278,7 +279,7 @@ export function predictBus(
 
   if (onPath) {
     if (lead < 8) {
-      return { ...bus, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) };
+      return { ...bus, bearing: onPath.located.heading, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) };
     }
     const along = Math.min(onPath.located.along + lead, onPath.path.length);
     const next = pointAlongPath(onPath.path, along);
