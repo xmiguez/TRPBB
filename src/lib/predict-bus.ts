@@ -4,9 +4,9 @@ const EARTH = 6371000;
 const DEFAULT_SPEED = 7.6;
 const MAX_SPEED = 16;
 const STOP_SPEED = 1.5;
-const MAX_AGE_S = 48;
-const MAX_LEAD_M = 340;
-const EXTRA_LAG_S = 10;
+const MAX_AGE_S = 62;
+const MAX_LEAD_M = 470;
+const EXTRA_LAG_S = 22;
 const OFF_PATH_M = 180;
 
 // Used by the trip planner to estimate how far a bus has advanced since its last fix.
@@ -165,6 +165,9 @@ export type BusMotion = {
   speed: number;
   lat: number;
   lng: number;
+  /** Last GPS position along the path, used to avoid snapping to overlapping stretches. */
+  along?: number;
+  path?: PathIndex | null;
 };
 
 export function estimateSpeed(previous: BusMotion | undefined, current: LiveBus, path: PathIndex | null) {
@@ -191,28 +194,104 @@ export function estimateSpeed(previous: BusMotion | undefined, current: LiveBus,
   return Math.min(MAX_SPEED, Math.max(measured, 6));
 }
 
+const GLIDE_SNAP_M = 500;
+const GLIDE_CATCH_S = 14;
+const GLIDE_MIN_RATIO = 0.65;
+const GLIDE_MAX_RATIO = 1.35;
+const GLIDE_MAX_AHEAD_M = 70;
+const GLIDE_ACCEL = 0.8;
+
+function desiredGlideSpeed(gap: number, cruise: number) {
+  if (cruise <= 0) return gap > 0 ? Math.max(0.8, Math.min(gap / 3, 8)) : 0;
+  if (gap < -GLIDE_MAX_AHEAD_M) return 0;
+  return Math.max(
+    cruise * GLIDE_MIN_RATIO,
+    Math.min(cruise * GLIDE_MAX_RATIO, cruise + gap / GLIDE_CATCH_S)
+  );
+}
+
+/**
+ * Advances a displayed along-path distance toward the projected one. A moving bus keeps
+ * cruising at a steady pace (a bit slower when ahead of the projection, a bit faster when
+ * behind) and never reverses, so it doesn't freeze when the projection hits its cap
+ * between GPS fixes. `speed` is the current speed; it changes gradually (null = no easing).
+ */
+export function glideStep(
+  shown: number,
+  speed: number | null,
+  target: number,
+  cruise: number,
+  dt: number
+) {
+  const gap = target - shown;
+  if (Math.abs(gap) > GLIDE_SNAP_M) return { along: target, speed: cruise };
+
+  const desired = desiredGlideSpeed(gap, cruise);
+  if (desired === 0 && gap <= 0) return { along: shown, speed: 0 };
+
+  const maxChange = GLIDE_ACCEL * dt;
+  const next =
+    speed === null ? desired : speed + Math.max(-maxChange, Math.min(maxChange, desired - speed));
+  const along = shown + next * dt;
+  if (cruise <= 0 && along >= target - 0.2) return { along: Math.max(shown, target), speed: 0 };
+  return { along, speed: next };
+}
+
+export function glideAlong(shown: number, target: number, cruise: number, dt: number) {
+  return glideStep(shown, null, target, cruise, dt).along;
+}
+
+export type BusGlide = {
+  path: PathIndex;
+  /** Projected distance along `path`, in meters. */
+  along: number;
+  /** Distance along `path` of the raw GPS fix, in meters. */
+  fixAlong: number;
+  /** Cruise speed in m/s; 0 when the bus is considered stopped. */
+  speed: number;
+};
+
+export type PredictedBus = LiveBus & { glide?: BusGlide };
+
+function glideOf(path: PathIndex, along: number, fixAlong: number, speed: number): BusGlide {
+  return { path, along, fixAlong, speed };
+}
+
 export function predictBus(
   bus: LiveBus,
   path: PathIndex | null,
   motion: BusMotion | undefined,
   now: number
-): LiveBus {
+): PredictedBus {
   const stopped = motion?.speed === 0;
-  if (stopped) return bus;
+  const speed = stopped ? 0 : Math.max(motion?.speed ?? DEFAULT_SPEED, 6);
+  let located = path ? locateOnPath(path, bus, Math.max(0, (motion?.along ?? 0) - 150)) : null;
+  if (path && located && located.dist > OFF_PATH_M) located = locateOnPath(path, bus);
+  const onPath = path && located && located.dist <= OFF_PATH_M ? { path, located } : null;
 
-  const speed = Math.max(motion?.speed ?? DEFAULT_SPEED, 6);
-  const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
-  const lead = Math.min(speed * age, MAX_LEAD_M);
-  if (lead < 8) return bus;
-
-  if (path) {
-    const located = locateOnPath(path, bus);
-    if (located.dist <= OFF_PATH_M) {
-      const next = pointAlongPath(path, Math.min(located.along + lead, path.length));
-      return { ...bus, lat: next.point.lat, lng: next.point.lng, bearing: next.heading };
-    }
+  if (stopped) {
+    return onPath ? { ...bus, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) } : bus;
   }
 
+  const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
+  const lead = Math.min(speed * age, MAX_LEAD_M);
+
+  if (onPath) {
+    if (lead < 8) {
+      return { ...bus, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) };
+    }
+    const along = Math.min(onPath.located.along + lead, onPath.path.length);
+    const next = pointAlongPath(onPath.path, along);
+    return {
+      ...bus,
+      lat: next.point.lat,
+      lng: next.point.lng,
+      bearing: next.heading,
+      glide: glideOf(onPath.path, along, onPath.located.along, speed),
+    };
+  }
+
+  if (lead < 8) return bus;
   const moved = moveByBearing(bus, bus.bearing, lead);
   return { ...bus, lat: moved.lat, lng: moved.lng };
 }

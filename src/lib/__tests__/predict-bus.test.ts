@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildPathIndex,
+  glideAlong,
   locateOnPath,
   metersBetween,
   pointAlongPath,
@@ -40,6 +41,42 @@ describe("path geometry", () => {
   });
 });
 
+describe("glideAlong", () => {
+  it("keeps cruising when the projection is frozen, without running away", () => {
+    let shown = 100;
+    for (let i = 0; i < 60 * 30; i += 1) shown = glideAlong(shown, 100, 8, 1 / 60);
+    expect(shown).toBeGreaterThan(100);
+    expect(shown).toBeLessThan(100 + 75);
+  });
+
+  it("speeds up to catch a projection that is ahead, never going backwards", () => {
+    const cruising = glideAlong(0, 0, 8, 1) - 0;
+    const catching = glideAlong(0, 200, 8, 1) - 0;
+    expect(catching).toBeGreaterThan(cruising);
+    expect(glideAlong(100, 0, 8, 1)).toBeGreaterThanOrEqual(100);
+  });
+
+  it("snaps on large gaps and settles a stopped bus on its fix", () => {
+    expect(glideAlong(0, 900, 8, 0.016)).toBe(900);
+    let shown = 0;
+    for (let i = 0; i < 60 * 25; i += 1) shown = glideAlong(shown, 50, 0, 1 / 60);
+    expect(shown).toBeCloseTo(50, 0);
+  });
+
+  it("never moves a bus backwards, moving or stopped", () => {
+    expect(glideAlong(100, 80, 0, 1)).toBe(100);
+    expect(glideAlong(100, 20, 8, 1)).toBe(100);
+    for (const cruise of [0, 8]) {
+      let shown = 100;
+      for (let i = 0; i < 600; i += 1) {
+        const next = glideAlong(shown, 60 + (i % 7) * 10, cruise, 1 / 60);
+        expect(next).toBeGreaterThanOrEqual(shown);
+        shown = next;
+      }
+    }
+  });
+});
+
 describe("predictBus", () => {
   const now = Date.parse("2026-01-01T12:00:00Z");
 
@@ -58,7 +95,7 @@ describe("predictBus", () => {
 
     expect(stale.lng).toBeGreaterThan(fresh.lng);
     expect(ancient.lng).toBeGreaterThanOrEqual(stale.lng);
-    expect(metersBetween(bus(-73.09, 0, now), ancient)).toBeLessThanOrEqual(340 + 1);
+    expect(metersBetween(bus(-73.09, 0, now), ancient)).toBeLessThanOrEqual(470 + 1);
   });
 
   it("keeps a stopped bus where the GPS says it is", () => {

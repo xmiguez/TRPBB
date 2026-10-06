@@ -3,6 +3,7 @@ import plannerIndex from "@/data/planner-index.json";
 import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
 import { LEAD_SCALE, locateOnPath, MAX_LEAD_S, slicePathBetween } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
+import { serviceStatusOf } from "@/lib/service-hours";
 import {
   nextTrainRide,
   santiagoSeconds,
@@ -58,17 +59,20 @@ const index = withTrains(
 );
 
 const WALK_METERS = 500;
+export const MAX_PLAN_WALK_METERS = 1500;
 const NEAR_STOP_METERS = 400;
 const TIE_SECONDS_PER_METER = 0.05;
 const MAX_TRANSFER_BOARDS = 3;
 const TRANSFER_WALK_METERS = 150;
+// Getting off at a station, the buses worth looking for are the ones around it, not only at its door.
+const STATION_TRANSFER_WALK_METERS = 350;
 const MAX_DIRECT_PLANS = 30;
 const MAX_CLOSE_DIRECT_PLANS = 3;
 const CLOSE_BOARD_METERS = 100;
 // Which lines are actually running is only known once the live feed answers, after
 // planning. A low cap here would drop valid lines that turn out to be the ones with
 // buses on the road, so the cut is generous and the screen filters afterwards.
-const MAX_TRANSFER_PLANS = 8;
+const MAX_TRANSFER_PLANS = 12;
 
 export type TripPlace = {
   id: string;
@@ -142,26 +146,28 @@ index.stops.forEach((stop, stopIndex) => {
   else stopGrid.set(key, [stopIndex]);
 });
 
-const aroundCache = new Map<number, { stop: number; meters: number }[]>();
+const aroundCache = new Map<string, { stop: number; meters: number }[]>();
 
-/** The stop itself plus every other stop within a short walk of it. */
-function stopsAround(stopIndex: number) {
-  const cached = aroundCache.get(stopIndex);
+/** The stop itself plus every other stop within `limit` meters of it. */
+function stopsAround(stopIndex: number, limit = TRANSFER_WALK_METERS) {
+  const cacheKey = `${stopIndex}:${limit}`;
+  const cached = aroundCache.get(cacheKey);
   if (cached) return cached;
   const center = stopCoords(stopIndex);
   const row = Math.floor(center.lat / CELL_DEG);
   const col = Math.floor(center.lng / CELL_DEG);
+  const cells = Math.max(1, Math.ceil(limit / 170));
   const found: { stop: number; meters: number }[] = [{ stop: stopIndex, meters: 0 }];
-  for (let dr = -1; dr <= 1; dr += 1) {
-    for (let dc = -1; dc <= 1; dc += 1) {
+  for (let dr = -cells; dr <= cells; dr += 1) {
+    for (let dc = -cells; dc <= cells; dc += 1) {
       for (const other of stopGrid.get(`${row + dr}:${col + dc}`) ?? []) {
         if (other === stopIndex) continue;
         const distance = meters(center, stopCoords(other));
-        if (distance <= TRANSFER_WALK_METERS) found.push({ stop: other, meters: distance });
+        if (distance <= limit) found.push({ stop: other, meters: distance });
       }
     }
   }
-  aroundCache.set(stopIndex, found);
+  aroundCache.set(cacheKey, found);
   return found;
 }
 
@@ -177,6 +183,13 @@ const WALK_MPS = 1.3;
 const DWELL_S = 10;
 const DEFAULT_HEADWAY_S = 360;
 const TRANSFER_BUFFER_S = 120;
+const LIVE_HORIZON_S = 1200;
+const CLOSED_PENALTY_S = 4 * 3600;
+const LATER_LEG_S = 1500;
+
+function closedAfter(serviceId: string, seconds: number, now: number) {
+  return serviceStatusOf(serviceId, new Date(now + seconds * 1000)).state === "closed";
+}
 
 function meters(from: Coordinates, to: Coordinates) {
   const earth = 6371000;
@@ -225,8 +238,8 @@ function isExactStop(place: TripPlace, stopIndex: number) {
  * lists the stops around it, so lines that merely pass nearby show up as alternatives
  * instead of only the lines that serve that exact stop.
  */
-function nearby(service: PlannerService, place: TripPlace) {
-  const radius = place.id.startsWith("stop:") ? NEAR_STOP_METERS : WALK_METERS;
+function nearby(service: PlannerService, place: TripPlace, walk = WALK_METERS) {
+  const radius = place.id.startsWith("stop:") ? Math.max(NEAR_STOP_METERS, walk - 100) : walk;
   const hits: { seq: number; meters: number }[] = [];
   service.stops.forEach((stopIndex, seq) => {
     if (isExactStop(place, stopIndex)) {
@@ -359,6 +372,21 @@ export function estimatePlanTimes(
       : null;
   };
   const next = plan.legs[1];
+  /**
+   * Boarding the second bus of a transfer. Buses on the road now can only vouch for a
+   * connection a short time ahead; further out, a line that is in service at that hour
+   * counts as running, and the wait is an average headway.
+   */
+  const connectBus = (leg: TripLeg, elapsed: number) => {
+    const speed = approachSpeed(speeds[leg.serviceId], BUS_MPS);
+    const eta = byArrival(second)
+      .map((bus) => busEtaSeconds(bus.meters, bus.seenAt, now, speed))
+      .find((value) => value - elapsed >= -MISSED_GRACE_S);
+    if (eta != null) return { caught: true, wait: Math.max(0, eta - elapsed) };
+    const open = serviceStatusOf(leg.serviceId, new Date(now + elapsed * 1000)).state === "open";
+    if (open && elapsed > LIVE_HORIZON_S) return { caught: true, wait: DEFAULT_HEADWAY_S / 2 };
+    return { caught: false, wait: TRANSFER_BUFFER_S };
+  };
 
   if (plan.legs[0].mode === "train") {
     const leg = plan.legs[0];
@@ -373,15 +401,9 @@ export function estimatePlanTimes(
         caught = caught && nextRide != null;
         elapsed = nextRide?.arriveIn ?? elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
       } else {
-        const nextProfile = speeds[next.serviceId];
-        const nextSpeed = approachSpeed(nextProfile, BUS_MPS);
-        const secondEta = byArrival(second)
-          .map((bus) => busEtaSeconds(bus.meters, bus.seenAt, now, nextSpeed))
-          .find((eta) => eta - elapsed >= -MISSED_GRACE_S);
-        caught = caught && secondEta != null;
-        elapsed +=
-          (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) +
-          rideSeconds(next, nextProfile);
+        const connection = connectBus(next, elapsed);
+        caught = caught && connection.caught;
+        elapsed += connection.wait + rideSeconds(next, speeds[next.serviceId]);
       }
     }
     return {
@@ -411,15 +433,9 @@ export function estimatePlanTimes(
     elapsed = nextRide?.arriveIn ?? elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
   } else if (next) {
     elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
-    const nextProfile = speeds[next.serviceId];
-    const nextSpeed = approachSpeed(nextProfile, BUS_MPS);
-    const secondEta = byArrival(second)
-      .map((bus) => busEtaSeconds(bus.meters, bus.seenAt, now, nextSpeed))
-      .find((eta) => eta - elapsed >= -MISSED_GRACE_S);
-    secondCaught = secondEta != null;
-    elapsed +=
-      (secondEta == null ? TRANSFER_BUFFER_S : Math.max(0, secondEta - elapsed)) +
-      rideSeconds(next, nextProfile);
+    const connection = connectBus(next, elapsed);
+    secondCaught = connection.caught;
+    elapsed += connection.wait + rideSeconds(next, speeds[next.serviceId]);
   }
   return {
     plate: catchable?.bus.plate ?? null,
@@ -526,14 +542,30 @@ function tripScore(
   );
 }
 
-export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
+/**
+ * Plans within a short walk of both points. When nothing close by is running (an industrial
+ * area with no stops, or the lines at hand have stopped for the night) the search widens to
+ * a longer walk in one go, so a station and the stops around it compete on trip time.
+ */
+export function planTrips(from: TripPlace, to: TripPlace, now = Date.now()): TripPlan[] {
   if (meters(from, to) < 200) return [];
+  const close = planWithin(from, to, WALK_METERS, now);
+  if (close.some((plan) => runsAt(plan, now))) return close;
+  const far = planWithin(from, to, MAX_PLAN_WALK_METERS, now);
+  return far.length > 0 ? far : close;
+}
 
+/** Every leg of the plan is in service when the traveler is expected to board it. */
+function runsAt(plan: TripPlan, now: number) {
+  return plan.legs.every((leg, position) => !closedAfter(leg.serviceId, position * LATER_LEG_S, now));
+}
+
+function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number): TripPlan[] {
   const directs: { score: number; plan: TripPlan }[] = [];
 
   index.services.forEach((service) => {
-    const boards = nearby(service, from);
-    const alights = nearby(service, to);
+    const boards = nearby(service, from, reach);
+    const alights = nearby(service, to, reach);
     const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
     let best: {
       score: number;
@@ -595,7 +627,7 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
   ];
 
   const directCodes = new Set(directPlans.map((plan) => plan.legs[0].code));
-  const alightOptions = index.services.map((service) => nearby(service, to));
+  const alightOptions = index.services.map((service) => nearby(service, to, reach));
   type TransferCandidate = {
     score: number;
     service: PlannerService;
@@ -612,16 +644,19 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
 
   index.services.forEach((service, serviceIndex) => {
     if (directCodes.has(service.code)) return;
-    const boards = nearby(service, from)
+    const boards = nearby(service, from, reach)
       .sort((a, b) => a.meters - b.meters)
       .slice(0, MAX_TRANSFER_BOARDS);
     const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
 
     for (const board of boards) {
-      for (let seq = board.seq + 1; seq < service.stops.length - 1; seq += 1) {
+      for (let seq = board.seq + 1; seq < service.stops.length; seq += 1) {
         const changeStop = service.stops[seq];
         // Any stop of another line within a short walk of this intermediate stop can be the change.
-        for (const { stop: nextStop, meters: changeMeters } of stopsAround(changeStop)) {
+        for (const { stop: nextStop, meters: changeMeters } of stopsAround(
+          changeStop,
+          service.mode === "train" ? STATION_TRANSFER_WALK_METERS : TRANSFER_WALK_METERS
+        )) {
           for (const visit of visits.get(nextStop) ?? []) {
             if (visit.service === serviceIndex) continue;
             const next = index.services[visit.service];
@@ -659,8 +694,21 @@ export function planTrips(from: TripPlace, to: TripPlace): TripPlan[] {
             const key = `${service.code}>${next.code}`;
             const current = bestTransfers.get(key);
             if (current && current.score <= score) continue;
+            // Lines that will have stopped running by the time the traveler gets there sink
+            // below the ones that still run, instead of filling the short list of options.
+            const boardsIn = Math.max(
+              boardWalk / WALK_MPS,
+              (service.mode === "train" ? TRAIN_HEADWAY_S : DEFAULT_HEADWAY_S) +
+                rideEstimate(service, earliestBoard, board.seq)
+            );
+            const changeIn = boardsIn + rideEstimate(service, board.seq, seq) + changeWalk / WALK_MPS;
+            const penalty =
+              (closedAfter(service.id, boardsIn, now) ? CLOSED_PENALTY_S : 0) +
+              (closedAfter(next.id, changeIn + TRANSFER_BUFFER_S, now) ? CLOSED_PENALTY_S : 0);
+            const total = score + penalty;
+            if (current && current.score <= total) continue;
             bestTransfers.set(key, {
-              score,
+              score: total,
               service,
               next,
               boardSeq: board.seq,

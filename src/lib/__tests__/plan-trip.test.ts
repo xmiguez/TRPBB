@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
 import { metersBetween } from "@/lib/predict-bus";
+import { BUS_LINES } from "@/lib/routes";
 import { busEtaSeconds, estimatePlanTimes, planTrips, type TripPlace } from "@/lib/plan-trip";
 
 function place(stop: { id: string; name: string; lat: number; lng: number }): TripPlace {
@@ -138,12 +139,138 @@ describe("planTrips", () => {
   });
 
   it("is not reporting for a transfer whose second bus has already gone by", () => {
+    const night = Date.parse("2026-10-05T03:00:00-03:00");
     const plan = planTrips(changeFrom, changeTo).find((item) => item.legs.length > 1)!;
     const ahead = { plate: "AHEAD1", meters: 20 };
     const firstBus = { plate: "FIRST1", meters: Math.ceil((plan.boardWalk / 1.3) * 5.5) + 200 };
-    expect(estimatePlanTimes(plan, firstBus, ahead).reporting).toBe(false);
+    expect(estimatePlanTimes(plan, firstBus, ahead, night).reporting).toBe(false);
     const later = { plate: "LATER1", meters: 40_000 };
-    expect(estimatePlanTimes(plan, firstBus, [ahead, later]).reporting).toBe(true);
+    expect(estimatePlanTimes(plan, firstBus, [ahead, later], night).reporting).toBe(true);
+  });
+
+  describe("Biotren y buses", () => {
+    const stations = (id: string) => BUS_LINES.find((line) => line.id === id)!.variants[0].landmarks;
+    const l1 = stations("line-L1");
+    const l2 = stations("line-L2");
+    const at = (landmark: { coordinates: { lat: number; lng: number } }, id: string): TripPlace => ({
+      id: `point:${id}`,
+      label: id,
+      ...landmark.coordinates,
+    });
+    const downtown: TripPlace = { id: "point:centro", label: "Centro", lat: -36.827, lng: -73.0503 };
+    const penco: TripPlace = { id: "point:penco", label: "Penco", lat: -36.741, lng: -72.9965 };
+    const hualqui = at(l1[l1.length - 1], "hualqui");
+    const monday7 = Date.parse("2026-10-05T07:00:00-03:00");
+    const monday2330 = Date.parse("2026-10-05T23:30:00-03:00");
+    const kinds = (plan: { legs: { mode?: "train" }[] }) =>
+      plan.legs.map((leg) => (leg.mode === "train" ? "train" : "bus")).join(">");
+    const reachable = (plan: { boardWalk: number }) => [
+      { plate: "BUS001", meters: Math.ceil((plan.boardWalk / 1.3) * 5.5) + 300 },
+    ];
+
+    it("plans a direct train between two stations", () => {
+      const plans = planTrips(at(l1[0], "mercado"), hualqui);
+      const direct = plans.find((plan) => plan.legs.length === 1 && plan.legs[0].mode === "train");
+      expect(direct).toBeDefined();
+      expect(direct!.legs[0].code).toBe("L1");
+      expect(direct!.legs[0].stopCount).toBe(l1.length - 1);
+    });
+
+    it("changes between the two train lines at Concepción", () => {
+      const plans = planTrips(at(l1[3], "a"), at(l2[8], "b"));
+      const change = plans.find((plan) => kinds(plan) === "train>train");
+      expect(change).toBeDefined();
+      expect(change!.legs.map((leg) => leg.code)).toEqual(["L1", "L2"]);
+      expect(change!.legs[0].alightName).toBe(change!.legs[1].boardName);
+    });
+
+    it("combines a bus with the train, in both orders", () => {
+      const toTrain = planTrips(downtown, hualqui).map(kinds);
+      expect(toTrain).toContain("bus>train");
+      const fromTrain = planTrips(hualqui, penco).map(kinds);
+      expect(fromTrain).toContain("train>bus");
+    });
+
+    it("walks little between the bus stop and the station when changing", () => {
+      for (const plan of planTrips(downtown, hualqui).filter((item) => kinds(item) === "bus>train")) {
+        const [bus, train] = plan.legs;
+        expect(metersBetween(bus.alight, train.board)).toBeLessThanOrEqual(150 + 2);
+      }
+    });
+
+    it("times mixed trips with the timetable while service runs", () => {
+      const busFirst = planTrips(downtown, hualqui).find((plan) => kinds(plan) === "bus>train")!;
+      const withBus = estimatePlanTimes(busFirst, reachable(busFirst), null, monday7);
+      expect(withBus.reporting).toBe(true);
+      expect(withBus.destSeconds).toBeGreaterThan(0);
+
+      const trainFirst = planTrips(hualqui, penco).find((plan) => kinds(plan) === "train>bus")!;
+      const later = [{ plate: "BUS002", meters: 30_000 }];
+      const result = estimatePlanTimes(trainFirst, null, later, monday7);
+      expect(result.reporting).toBe(true);
+      expect(result.plate).toMatch(/^L1-[IR]-\d\d:\d\d$/);
+      expect(result.waitSeconds).toBeGreaterThanOrEqual(0);
+      expect(result.destSeconds).toBeGreaterThan(result.waitSeconds ?? 0);
+    });
+
+    it("counts a connecting bus as running while its line is in service, even with no bus near the stop yet", () => {
+      const origin: TripPlace = { id: "point:csf", label: "Av. Cerro San Francisco", lat: -36.97915, lng: -73.16883 };
+      const destination: TripPlace = { id: "point:heras", label: "Las Heras", lat: -36.81439, lng: -73.0336 };
+      const afternoon = Date.parse("2026-10-05T14:00:00-03:00");
+      const plan = planTrips(origin, destination, afternoon).find((item) => kinds(item) === "train>bus")!;
+      expect(plan).toBeDefined();
+      expect(estimatePlanTimes(plan, null, null, afternoon).reporting).toBe(true);
+    });
+
+    it("offers riding the train to Concepción station and changing to the buses around it", () => {
+      const origin: TripPlace = { id: "point:csf", label: "Av. Cerro San Francisco", lat: -36.97915, lng: -73.16883 };
+      const destination: TripPlace = { id: "point:heras", label: "Las Heras", lat: -36.81439, lng: -73.0336 };
+      const evening = Date.parse("2026-10-05T21:22:00-03:00");
+      const plans = planTrips(origin, destination, evening);
+      const viaConcepcion = plans.filter(
+        (plan) => kinds(plan) === "train>bus" && plan.legs[0].alightName === "Estación Concepción"
+      );
+      expect(viaConcepcion.length).toBeGreaterThan(0);
+      const right = viaConcepcion.find((plan) => plan.transferWalk! < 50);
+      expect(right).toBeDefined();
+      for (const plan of viaConcepcion) expect(plan.transferWalk).toBeLessThanOrEqual(350);
+      expect(viaConcepcion.some((plan) => estimatePlanTimes(plan, null, null, evening).reporting)).toBe(true);
+    });
+
+    it("puts lines that still run at the hour of the change ahead of ones that will have closed", () => {
+      const origin: TripPlace = { id: "point:csf", label: "Av. Cerro San Francisco", lat: -36.97915, lng: -73.16883 };
+      const destination: TripPlace = { id: "point:heras", label: "Las Heras", lat: -36.81439, lng: -73.0336 };
+      const evening = Date.parse("2026-10-05T21:22:00-03:00");
+      const plans = planTrips(origin, destination, evening);
+      const first = plans[0];
+      expect(kinds(first)).toBe("train>bus");
+      expect(estimatePlanTimes(first, null, null, evening).reporting).toBe(true);
+      // 23N stops at 21:30, before the traveler would reach the change.
+      const closed = plans.find((plan) => plan.legs[1]?.code === "23N");
+      if (closed) expect(estimatePlanTimes(closed, null, null, evening).reporting).toBe(false);
+    });
+
+    it("widens the walk to reach a station when nothing runs within 500 m", () => {
+      // Golfo de Arauco, Parque Industrial Coronel: no stop within 500 m, Los Canelos station at ~1.2 km.
+      const industrial: TripPlace = { id: "point:golfo", label: "Golfo de Arauco", lat: -36.97006, lng: -73.16816 };
+      const baquedano: TripPlace = { id: "point:heras", label: "Las Heras", lat: -36.81439, lng: -73.0336 };
+      const plans = planTrips(industrial, baquedano);
+      expect(plans.length).toBeGreaterThan(0);
+      expect(plans.some((plan) => kinds(plan) === "train>bus")).toBe(true);
+      for (const plan of plans) expect(plan.boardWalk).toBeLessThanOrEqual(1500);
+      expect(planTrips({ ...industrial, lat: -37.2, lng: -73.4 }, baquedano)).toEqual([]);
+    });
+
+    it("keeps the short walk when something runs close by", () => {
+      for (const plan of planTrips(downtown, hualqui)) expect(plan.boardWalk).toBeLessThanOrEqual(500);
+    });
+
+    it("does not count a train leg as running when no train is left", () => {
+      const busFirst = planTrips(downtown, hualqui).find((plan) => kinds(plan) === "bus>train")!;
+      expect(estimatePlanTimes(busFirst, reachable(busFirst), null, monday2330).reporting).toBe(false);
+      const trainFirst = planTrips(hualqui, penco).find((plan) => kinds(plan) === "train>bus")!;
+      expect(estimatePlanTimes(trainFirst, null, [{ plate: "BUS002", meters: 30_000 }], monday2330).reporting).toBe(false);
+    });
   });
 
   it("tells how long you can wait before leaving", () => {

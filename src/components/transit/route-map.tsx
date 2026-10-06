@@ -43,6 +43,10 @@ type RouteMapProps = {
   focusPlate?: string | null;
   liveOffline?: boolean;
   stopRequest?: { stop: MapStop; nonce: number } | null;
+  /** Changes when the sheet or panel over the map opens or closes, so the route is re-framed. */
+  sheetKey?: string;
+  /** A stop was tapped on the map. */
+  onStopOpen?: () => void;
 };
 
 export function RouteMap(props: RouteMapProps) {

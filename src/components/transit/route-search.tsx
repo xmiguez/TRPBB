@@ -25,7 +25,7 @@ export function RouteSearch({
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
         placeholder="Buscar"
-        className="h-10 border-border/50 bg-muted/40 pr-8 pl-8 text-base shadow-none md:h-8 md:text-sm"
+        className="h-10 border-border/50 bg-muted/40 pr-10 pl-8 md:pr-8 text-base shadow-none md:h-8 md:text-sm"
         aria-label="Buscar línea, paradero o patente"
         autoComplete="off"
         autoCorrect="off"
@@ -38,7 +38,7 @@ export function RouteSearch({
           type="button"
           aria-label="Limpiar búsqueda"
           onClick={() => onQueryChange("")}
-          className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          className="absolute top-1/2 right-1 flex size-8 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:text-foreground md:right-1.5 md:size-5"
         >
           <X className="size-3.5" />
         </button>

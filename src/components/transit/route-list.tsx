@@ -78,7 +78,7 @@ export function RouteList({
           aria-label={
             favorite ? `Quitar la ${line.code} de favoritas` : `Marcar la ${line.code} como favorita`
           }
-          className="shrink-0 px-2.5 py-2 text-muted-foreground/60 transition-colors hover:text-foreground"
+          className="shrink-0 px-3 py-3 text-muted-foreground/60 transition-colors hover:text-foreground md:px-2.5 md:py-2"
         >
           <Star className={cn("size-3.5", favorite && "fill-current text-foreground")} />
         </button>

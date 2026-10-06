@@ -25,6 +25,23 @@ export function placeFromLatLng(lat: number, lng: number, stop?: MapStop): TripP
   };
 }
 
+export type SheetInsets = { bottom: number; left: number };
+
+/**
+ * Space on the map covered by the bottom sheet (phones) or the side panel (desktop).
+ * The shell publishes it as `--sheet-h` / `--sheet-w`; those can hold `dvh`, `rem`
+ * or `env()` values, so a probe element resolves them to pixels.
+ */
+export function readSheetInsets(container: HTMLElement): SheetInsets {
+  const probe = document.createElement("div");
+  probe.style.cssText =
+    "position:absolute;visibility:hidden;pointer-events:none;width:var(--sheet-w,0px);height:var(--sheet-h,0px)";
+  container.appendChild(probe);
+  const insets = { bottom: probe.offsetHeight, left: probe.offsetWidth };
+  probe.remove();
+  return insets;
+}
+
 export function readableRouteColor(color: string, dark: boolean) {
   if (!dark) return color;
   const match = /^#?([0-9a-f]{6})$/i.exec(color.trim());

@@ -38,8 +38,9 @@ export function StopPanel(props: StopPanelProps) {
   return <BusStopPanel {...props} />;
 }
 
+// On phones the card sits above the bottom sheet and leaves room for the map buttons on the right.
 const PANEL_CLASS =
-  "pointer-events-auto absolute inset-x-3 top-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl md:top-3 md:right-3 md:left-auto md:w-[min(20rem,calc(100%-1.5rem))] max-md:top-auto max-md:bottom-[calc(7.5rem+env(safe-area-inset-bottom))] max-md:max-h-[40dvh]";
+  "pointer-events-auto absolute z-[500] flex w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl transition-[bottom] duration-200 max-md:right-16 max-md:bottom-[calc(var(--sheet-h,0px)+0.75rem)] max-md:left-3 max-md:max-h-[min(40dvh,calc(100%-var(--sheet-h,0px)-5rem))] md:top-3 md:right-3 md:max-h-[min(24rem,calc(100%-6rem))] md:w-[min(20rem,calc(100%-1.5rem))]";
 
 const timeFormat = new Intl.DateTimeFormat("es-CL", {
   timeZone: "America/Santiago",
@@ -65,7 +66,7 @@ function StationPanel({ stop, onClose }: { stop: MapStop; onClose: () => void })
           type="button"
           onClick={onClose}
           aria-label="Cerrar estación"
-          className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
+          className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground max-md:p-2"
         >
           <X className="size-4" />
         </button>
@@ -215,7 +216,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
   };
 
   return (
-    <section className="pointer-events-auto absolute inset-x-3 top-3 z-[500] flex max-h-[min(24rem,calc(100%-6rem))] w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl md:top-3 md:right-3 md:left-auto md:w-[min(20rem,calc(100%-1.5rem))] max-md:top-auto max-md:bottom-[calc(7.5rem+env(safe-area-inset-bottom))] max-md:max-h-[40dvh]">
+    <section className={PANEL_CLASS}>
       <header className="flex items-start gap-2 px-3 py-2">
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-medium leading-snug">{stop.name}</h2>
@@ -233,7 +234,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
             onClick={() => setReporting((open) => !open)}
             aria-label="Reportar un problema del paradero"
             aria-pressed={reporting}
-            className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
+            className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground max-md:p-2"
           >
             <Flag className="size-4" />
           </button>
@@ -242,7 +243,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
           type="button"
           onClick={onClose}
           aria-label="Cerrar paradero"
-          className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground"
+          className="rounded-md p-1 text-muted-foreground transition-colors duration-200 hover:bg-muted hover:text-foreground max-md:p-2"
         >
           <X className="size-4" />
         </button>
@@ -318,7 +319,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
                         : `Avisarme cuando llegue la ${line.code}`
                     }
                     className={cn(
-                      "mt-1 rounded-md p-1.5 transition-colors duration-200 hover:bg-muted",
+                      "mt-1 rounded-md p-1.5 transition-colors duration-200 hover:bg-muted max-md:p-2.5",
                       isWatched ? "text-foreground" : "text-muted-foreground"
                     )}
                   >

@@ -59,7 +59,7 @@ export function NearbyStops({
           type="button"
           onClick={onClose}
           aria-label="Cerrar paraderos cercanos"
-          className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground"
+          className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground max-md:p-2"
         >
           <X className="size-3.5" />
         </button>
@@ -96,7 +96,7 @@ export function NearbyStops({
                   <button
                     type="button"
                     onClick={() => onOpenStop(stop)}
-                    className="w-full rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50"
+                    className="w-full rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/50 md:py-2"
                   >
                     <span className="block truncate text-[13px] font-medium">{stop.name}</span>
                     <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">

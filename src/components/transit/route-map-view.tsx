@@ -35,6 +35,7 @@ import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
 import { StopPanel } from "@/components/transit/stop-panel";
 import { useAllLiveBuses } from "@/lib/use-live-buses";
+import { useAllScheduledTrains } from "@/lib/use-scheduled-trains";
 import type {
   BusLine,
   LiveBus,
@@ -42,6 +43,7 @@ import type {
   TripMapPath,
   TripMapPin,
 } from "@/lib/types";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
 
 type RouteMapViewProps = {
@@ -63,6 +65,10 @@ type RouteMapViewProps = {
   liveOffline?: boolean;
   /** Opens a stop's panel and centres the map on it; a new `nonce` repeats the action. */
   stopRequest?: { stop: MapStop; nonce: number } | null;
+  /** Changes when the sheet or panel over the map opens or closes, so the route is re-framed. */
+  sheetKey?: string;
+  /** A stop was tapped on the map. */
+  onStopOpen?: () => void;
 };
 
 export function RouteMapView({
@@ -82,6 +88,8 @@ export function RouteMapView({
   focusPlate = null,
   liveOffline = false,
   stopRequest = null,
+  sheetKey = "",
+  onStopOpen,
 }: RouteMapViewProps) {
   const darkMap = useDarkMap();
   const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
@@ -91,17 +99,24 @@ export function RouteMapView({
     showAllBuses &&
     !focusPlate &&
     (fleet.status === "live" || fleet.buses.length > 0);
+  const allTrains = useAllScheduledTrains(showAllBuses);
   const mapBuses = useMemo(() => {
     if (focusPlate) {
       const fromLive = buses.filter((bus) => bus.plate === focusPlate);
       if (fromLive.length > 0) return fromLive;
       return fleet.buses.filter((bus) => bus.plate === focusPlate);
     }
-    if (showAllBuses && (fleet.status === "live" || fleet.buses.length > 0)) {
-      return fleet.buses;
-    }
-    return buses;
-  }, [buses, fleet.buses, fleet.status, focusPlate, showAllBuses]);
+    if (!showAllBuses) return buses;
+    const known = new Set<string>();
+    const unique = (list: LiveBus[]) =>
+      list.filter((bus) => {
+        if (known.has(bus.plate)) return false;
+        known.add(bus.plate);
+        return true;
+      });
+    const road = fleet.status === "live" || fleet.buses.length > 0 ? fleet.buses : buses;
+    return [...unique(road), ...unique(allTrains)];
+  }, [allTrains, buses, fleet.buses, fleet.status, focusPlate, showAllBuses]);
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
   const [tracking, setTracking] = useState(false);
   const [followUser, setFollowUser] = useState(false);
@@ -118,6 +133,7 @@ export function RouteMapView({
   const skipMapClear = useRef(false);
   const mapRef = useRef<LeafletMap | null>(null);
   const coarsePointer = useCoarsePointer();
+  const compact = useMediaQuery("(max-width: 767px)");
 
   const openBusRoute = useCallback(
     (bus: LiveBus) => {
@@ -137,7 +153,8 @@ export function RouteMapView({
     }
     skipMapClear.current = true;
     setSelectedStop(stop);
-  }, [onPickPlace, pickTarget]);
+    onStopOpen?.();
+  }, [onPickPlace, onStopOpen, pickTarget]);
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
       if (pickTarget && onPickPlace) {
@@ -287,6 +304,7 @@ export function RouteMapView({
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
           skipFit={Boolean(focusPlate)}
+          sheetKey={sheetKey}
         />
         <MapCursor picking={Boolean(pickTarget)} />
         <FlyToStop request={stopRequest} />
@@ -361,7 +379,7 @@ export function RouteMapView({
               </div>
             </div>
           )}
-          <div className="absolute inset-x-3 bottom-[calc(7.75rem+env(safe-area-inset-bottom))] z-[550] flex flex-col items-stretch gap-2 md:inset-x-auto md:right-3 md:bottom-3 md:w-[18rem]">
+          <div className="absolute inset-x-3 bottom-[calc(var(--sheet-h,0px)+0.75rem)] z-[550] flex flex-col items-stretch gap-2 md:inset-x-auto md:right-3 md:bottom-3 md:w-[18rem]">
             <div className="rounded-2xl border border-border/50 bg-background/90 px-3 py-3 shadow-sm backdrop-blur-xl">
               <p className="text-sm font-medium">
                 {pickTarget === "origin" ? "A · Desde" : "B · Hasta"}
@@ -398,8 +416,8 @@ export function RouteMapView({
         </>
       )}
       {(mapStatus || holdHint) && !selectedStop && !pickTarget && (
-        <div className="absolute right-3 top-3 z-[500] flex items-center gap-1 rounded-full border border-border/40 bg-background/70 py-1 pr-1 pl-3 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl">
-          <span className="pointer-events-none">
+        <div className="absolute top-[calc(0.75rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-[500] flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-full border border-border/40 bg-background/70 py-1 pr-1 pl-3 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl">
+          <span className="pointer-events-none min-w-0">
             {mapStatus && <span className="text-foreground">{mapStatus}</span>}
             {holdHint && (
               <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
@@ -413,7 +431,7 @@ export function RouteMapView({
               type="button"
               onClick={onClearLine}
               aria-label="Cerrar recorrido"
-              className="rounded-full p-0.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+              className="rounded-full p-1.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground md:p-0.5"
             >
               <X className="size-3" />
             </button>
@@ -424,11 +442,14 @@ export function RouteMapView({
         <StopPanel
           stop={selectedStop}
           onClose={() => setSelectedStop(null)}
-          onSelectLine={(lineId, variantId) => onSelectLine?.(lineId, variantId)}
+          onSelectLine={(lineId, variantId) => {
+            if (compact) setSelectedStop(null);
+            onSelectLine?.(lineId, variantId);
+          }}
         />
       )}
 
-      <div className="absolute right-3 bottom-[calc(7.5rem+env(safe-area-inset-bottom))] z-[500] flex max-w-[16rem] flex-col items-end gap-1.5 md:bottom-3">
+      <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[calc(var(--sheet-h,0px)+0.75rem)] z-[500] flex max-w-[16rem] flex-col items-end gap-2 transition-[bottom] duration-200 md:bottom-3 md:gap-1.5">
         {locationError && (
           <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
             {locationError}
@@ -451,17 +472,17 @@ export function RouteMapView({
           type="button"
           variant={showAllBuses ? "default" : "outline"}
           size="icon"
-          aria-label={showAllBuses ? "Ocultar todas las micros" : "Ver todos los buses"}
+          aria-label={showAllBuses ? "Ocultar micros y trenes" : "Ver todos los buses y trenes"}
           aria-pressed={showAllBuses}
           onClick={() => setShowAllBuses((open) => !open)}
           className={cn(
-            "size-8 rounded-full border-border/40 shadow-none backdrop-blur-xl",
+            "size-10 rounded-full border-border/40 shadow-none backdrop-blur-xl md:size-8",
             !showAllBuses && "bg-background/70"
           )}
         >
           <Bus
             className={cn(
-              "size-4",
+              "size-5 md:size-4",
               showAllBuses && fleet.status === "loading" && "animate-pulse"
             )}
           />
@@ -480,11 +501,11 @@ export function RouteMapView({
           aria-pressed={tracking}
           onClick={toggleMyLocation}
           className={cn(
-            "size-8 rounded-full border-border/40 shadow-none backdrop-blur-xl",
+            "size-10 rounded-full border-border/40 shadow-none backdrop-blur-xl md:size-8",
             !tracking && "bg-background/70"
           )}
         >
-          <LocateFixed className={cn("size-4", locating && "animate-pulse")} />
+          <LocateFixed className={cn("size-5 md:size-4", locating && "animate-pulse")} />
         </Button>
       </div>
     </div>

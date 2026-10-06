@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useRef } from "react";
 import {
   DomEvent,
-  type LatLngBoundsExpression,
+  latLngBounds,
   type LatLngExpression,
   type LeafletMouseEvent,
   type Map as LeafletMap,
   type ZoomAnimEvent,
 } from "leaflet";
 import { useMap } from "react-leaflet";
-import { frameSignature, mapZooming } from "@/components/transit/map/helpers";
+import { frameSignature, mapZooming, readSheetInsets } from "@/components/transit/map/helpers";
 import type { UserLocation } from "@/components/transit/map/types";
 import { useLatest } from "@/lib/use-latest";
 
@@ -37,10 +37,22 @@ export function FlyToStop({
   useEffect(() => {
     const stop = target.current;
     if (!nonce || !stop) return;
-    map.flyTo([stop.lat, stop.lng], Math.max(map.getZoom(), 17), { duration: 0.8 });
+    const zoom = Math.max(map.getZoom(), 17);
+    // Aim for the middle of what the sheet and the stop card leave uncovered.
+    const insets = readSheetInsets(map.getContainer());
+    const size = map.getSize();
+    const covered = Math.min(insets.bottom > 0 ? insets.bottom + STOP_CARD_RESERVE : 0, size.y * 0.7);
+    const shift = Math.min(insets.left, size.x * 0.5);
+    const center = map.unproject(
+      map.project([stop.lat, stop.lng], zoom).add([-shift / 2, covered / 2]),
+      zoom
+    );
+    map.flyTo(center, zoom, { duration: 0.8 });
   }, [map, nonce, target]);
   return null;
 }
+
+const STOP_CARD_RESERVE = 200;
 
 export function MapHold({
   enabled,
@@ -314,10 +326,13 @@ export function MapFrame({
   positions,
   cameraToken,
   skipFit = false,
+  sheetKey = "",
 }: {
   positions: LatLngExpression[];
   cameraToken: string;
   skipFit?: boolean;
+  /** Changes whenever the sheet/panel over the map opens or closes. */
+  sheetKey?: string;
 }) {
   const map = useMap();
   const userMoved = useRef(false);
@@ -349,7 +364,8 @@ export function MapFrame({
 
   const showPositions = useCallback(
     (next: LatLngExpression[], force: boolean) => {
-      const signature = frameSignature(next);
+      const insets = readSheetInsets(map.getContainer());
+      const signature = `${frameSignature(next)}|${insets.bottom}|${insets.left}`;
       if (!force && (userMoved.current || signature === fitted.current)) return;
       if (next.length === 0) return;
       fitted.current = signature;
@@ -359,12 +375,19 @@ export function MapFrame({
       };
       map.once("moveend", release);
       window.setTimeout(release, 700);
-      if (next.length === 1) {
-        const [lat, lng] = next[0] as [number, number];
-        map.flyTo([lat, lng], 16, { duration: 0.45 });
-        return;
-      }
-      map.fitBounds(next as LatLngBoundsExpression, { padding: [40, 40], maxZoom: 16 });
+
+      // Keep the route inside the part of the map the sheet leaves free, never
+      // letting the covered strip swallow more than what stays visible.
+      const size = map.getSize();
+      const bottom = Math.min(insets.bottom, size.y * 0.6);
+      const left = Math.min(insets.left, size.x * 0.5);
+      const top = insets.bottom > 0 ? 64 : 40;
+      const bounds = latLngBounds(next.length === 1 ? [next[0], next[0]] : next);
+      map.fitBounds(bounds, {
+        paddingTopLeft: [40 + left, top],
+        paddingBottomRight: [40, 40 + bottom],
+        maxZoom: 16,
+      });
     },
     [map]
   );
@@ -381,6 +404,11 @@ export function MapFrame({
   useEffect(() => {
     showPositions(positions, false);
   }, [positions, showPositions]);
+
+  // Opening or closing the sheet re-frames the route, unless the user took the map over.
+  useEffect(() => {
+    showPositions(positionsRef.current, false);
+  }, [positionsRef, sheetKey, showPositions]);
 
   return null;
 }

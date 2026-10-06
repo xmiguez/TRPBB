@@ -68,7 +68,7 @@ export function StopLayer({
       const tint = trainTint ?? colorRef.current;
       if (trainTint && kind === "context" && !chosen) {
         return {
-          radius: close ? 4.2 : 3.4,
+          radius: close ? 5.5 : 4.5,
           color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
           weight: 1.25,
           fillColor: tint,
@@ -79,7 +79,7 @@ export function StopLayer({
       }
       if (chosen) {
         return {
-          radius: close ? 6.5 : 5.5,
+          radius: close ? 9 : 8,
           color: darkRef.current ? "#fafafa" : "#ffffff",
           weight: 1.5,
           fillColor: tint,
@@ -90,7 +90,7 @@ export function StopLayer({
       }
       if (kind === "endpoint") {
         return {
-          radius: close ? 5.5 : 4.5,
+          radius: close ? 8 : 7,
           color: darkRef.current ? "rgba(10,10,10,0.5)" : "rgba(255,255,255,0.9)",
           weight: 1.5,
           fillColor: tint,
@@ -101,7 +101,7 @@ export function StopLayer({
       }
       if (kind === "route") {
         return {
-          radius: close ? 4.2 : 3.4,
+          radius: close ? 6.5 : 5.5,
           color: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
           weight: 1.25,
           fillColor: tint,
@@ -112,7 +112,7 @@ export function StopLayer({
       }
       const ink = darkRef.current ? "#d4d4d4" : "#525252";
       return {
-        radius: close ? 2.5 : 2,
+        radius: close ? 4.5 : 3.5,
         weight: 0,
         color: ink,
         fillColor: ink,

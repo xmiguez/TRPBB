@@ -1,9 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useTransition,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { ChevronDown, ChevronUp, MapPin, PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NearbyStops } from "@/components/transit/nearby-stops";
+import { PeekSummary } from "@/components/transit/peek-summary";
 import { RouteDetail } from "@/components/transit/route-detail";
 import { RouteList } from "@/components/transit/route-list";
 import { RouteMap } from "@/components/transit/route-map";
@@ -24,6 +34,12 @@ import { cn } from "@/lib/utils";
 import { MAX_WALK_METERS, MIN_WALK_METERS, midpointOf } from "@/lib/walk-route";
 
 const WALK_COLOR = "#475569";
+// Heights of the phone bottom sheet; the Tailwind classes on the aside must match.
+const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
+const SHEET_PLAN_HEIGHT = "min(58dvh, 36rem)";
+const SHEET_PEEK_HEIGHT = "calc(8.25rem + env(safe-area-inset-bottom))";
+const SIDE_PANEL_WIDTH = "22.75rem";
+const SWIPE_PX = 24;
 
 export function TransitShell() {
   const lines = BUS_LINES;
@@ -116,6 +132,7 @@ export function TransitShell() {
     lines.find((line) => line.id === selectedLineId) ?? null;
   const searching = query.trim().length > 0;
   const mobileDetail = Boolean(selectedLine);
+  const sheetOpen = panelOpen || searching;
 
   const resolvedVariantId =
     selectedLine &&
@@ -256,6 +273,38 @@ export function TransitShell() {
     return pins;
   }, [destination, mode, origin, trip, walkChips]);
 
+  const peeking = isMobile && !sheetOpen;
+  const peekContent =
+    !peeking || nearbyOpen
+      ? null
+      : mode === "plan"
+        ? trip
+          ? ({ kind: "trip", plan: trip } as const)
+          : null
+        : selectedLine && selectedVariant
+          ? ({ kind: "line", line: selectedLine, variant: selectedVariant } as const)
+          : null;
+  const sheetVars = {
+    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : SHEET_PEEK_HEIGHT,
+    "--sheet-w": !isMobile && panelOpen ? SIDE_PANEL_WIDTH : "0px",
+  } as CSSProperties;
+  const sheetKey = isMobile ? (sheetOpen ? `sheet-open-${mode}` : "sheet-peek") : panelOpen ? "side-open" : "side-closed";
+  const swipe = useRef<{ y: number; id: number } | null>(null);
+
+  const handleSwipeStart = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    swipe.current = { y: event.clientY, id: event.pointerId };
+  };
+  const handleSwipeEnd = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = swipe.current;
+    swipe.current = null;
+    if (!start || start.id !== event.pointerId) return;
+    const dy = event.clientY - start.y;
+    if (dy <= -SWIPE_PX) setPanelOpen(true);
+    else if (dy >= SWIPE_PX) setPanelOpen(false);
+    else setPanelOpen((open) => !open);
+  };
+
   const handleSelectLine = (lineId: string, variantId?: string, plate?: string) => {
     if (lineId === selectedLineId && !variantId) {
       startTransition(() => {
@@ -284,7 +333,7 @@ export function TransitShell() {
   };
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-background text-foreground">
+    <div className="fixed inset-0 overflow-hidden bg-background text-foreground" style={sheetVars}>
       <div ref={mapRef} className="absolute inset-0 z-0 overflow-hidden">
         <RouteMap
           line={mapLine}
@@ -349,6 +398,10 @@ export function TransitShell() {
           liveOffline={live.offline}
           focusPlate={focusedPlate}
           stopRequest={stopRequest}
+          sheetKey={sheetKey}
+          onStopOpen={() => {
+            if (isMobile) setPanelOpen(false);
+          }}
           cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}`}
         />
       </div>
@@ -369,9 +422,11 @@ export function TransitShell() {
           "z-20 flex flex-col overflow-hidden border-border/50 bg-background/80 shadow-sm backdrop-blur-2xl transition-[height,transform,opacity] duration-200",
           "max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-3xl max-md:border-t",
           keyboardInset === 0 && "max-md:pb-[env(safe-area-inset-bottom)]",
-          panelOpen || searching
-            ? "max-md:h-[min(56dvh,34rem)]"
-            : "max-md:h-[calc(7rem+env(safe-area-inset-bottom))]",
+          sheetOpen
+            ? mode === "plan"
+              ? "max-md:h-[min(58dvh,36rem)]"
+              : "max-md:h-[min(50dvh,32rem)]"
+            : "max-md:h-[calc(8.25rem+env(safe-area-inset-bottom))]",
           "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),22rem)] md:rounded-2xl md:border",
           panelOpen
             ? "md:translate-x-0 md:opacity-100"
@@ -389,9 +444,17 @@ export function TransitShell() {
       >
         <button
           type="button"
-          className="flex w-full shrink-0 items-center justify-center pt-2 pb-1 md:hidden"
-          aria-label={panelOpen ? "Reducir panel" : "Ampliar panel"}
-          onClick={() => setPanelOpen((open) => !open)}
+          className="flex h-6 w-full shrink-0 touch-none items-center justify-center md:hidden"
+          aria-label={sheetOpen ? "Reducir panel" : "Ampliar panel"}
+          onPointerDown={handleSwipeStart}
+          onPointerUp={handleSwipeEnd}
+          onPointerCancel={() => {
+            swipe.current = null;
+          }}
+          onClick={(event) => {
+            // Pointer input is handled above; this keeps keyboard activation working.
+            if (event.detail === 0) setPanelOpen((open) => !open);
+          }}
         >
           <span className="h-1 w-10 rounded-full bg-foreground/25" />
         </button>
@@ -405,7 +468,7 @@ export function TransitShell() {
                 setPanelOpen(true);
               }}
               className={cn(
-                "flex-1 rounded px-2 py-1.5 transition-colors md:py-1",
+                "flex-1 rounded px-2 py-2 transition-colors md:py-1",
                 mode === "lines"
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
@@ -420,7 +483,7 @@ export function TransitShell() {
                 setPanelOpen(true);
               }}
               className={cn(
-                "flex-1 rounded px-2 py-1.5 transition-colors md:py-1",
+                "flex-1 rounded px-2 py-2 transition-colors md:py-1",
                 mode === "plan"
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
@@ -456,6 +519,9 @@ export function TransitShell() {
           </Button>
         </div>
 
+        {peekContent && <PeekSummary {...peekContent} onExpand={() => setPanelOpen(true)} />}
+
+        <div className={cn("contents", peekContent && "hidden")}>
         {mode === "plan" ? (
           <div
             className="min-h-0 flex-1"
@@ -483,7 +549,7 @@ export function TransitShell() {
           </div>
         ) : (
           <>
-            <div className="shrink-0 space-y-1.5 px-3 pb-2">
+            <div className={cn("shrink-0 space-y-1.5 px-3 pb-2", mobileDetail && !searching && "max-md:hidden")}>
               <RouteSearch
                 resultCount={filteredLines.length + plateHits.length}
                 query={query}
@@ -497,7 +563,7 @@ export function TransitShell() {
                     setNearbyOpen(true);
                     setPanelOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  className="inline-flex items-center gap-1.5 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground md:py-0"
                 >
                   <MapPin className="size-3.5" />
                   Paraderos cerca de mí
@@ -559,6 +625,7 @@ export function TransitShell() {
             )}
           </>
         )}
+        </div>
       </aside>
     </div>
   );

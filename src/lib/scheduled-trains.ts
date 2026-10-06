@@ -58,11 +58,23 @@ function geometryOf(variant: RouteVariant): Geometry | null {
 const label = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+const MIN_DWELL_S = 60;
+
+/**
+ * The official departure is the latest moment a train starts moving again, so every
+ * station stop lasts at least MIN_DWELL_S: the train is already there a minute before it
+ * leaves, and leaves exactly at the published time.
+ */
 function trainEvents(train: Train, along: number[]) {
   const events: { at: number; along: number }[] = [];
   train.a.forEach((arrival, index) => {
     const departure = train.d[index];
-    if (arrival != null) events.push({ at: arrival * 60, along: along[index] });
+    if (arrival != null) {
+      let at = arrival * 60;
+      if (departure != null) at = Math.min(at, departure * 60 - MIN_DWELL_S);
+      const previous = events[events.length - 1]?.at ?? -Infinity;
+      events.push({ at: Math.max(at, previous), along: along[index] });
+    }
     if (departure != null) events.push({ at: departure * 60, along: along[index] });
   });
   return events;

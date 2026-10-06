@@ -1,12 +1,17 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { Marker as LeafletMarker } from "leaflet";
 import { Marker, Popup, useMap } from "react-leaflet";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
 import { readableRouteColor } from "@/components/transit/map/helpers";
 import { useViewport } from "@/components/transit/map/hooks";
+import { glideStep, locateOnPath, pointAlongPath, type PathIndex, type PredictedBus } from "@/lib/predict-bus";
 import { usePredictedBuses } from "@/lib/use-predicted-buses";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
+
+// Below this many buses every marker stays mounted, so none pops in after a pan or zoom.
+const CULL_ABOVE = 160;
 
 export function LiveBusLayer({
   buses,
@@ -36,9 +41,11 @@ export function LiveBusLayer({
     : null;
   const visibleBuses = useMemo(
     () =>
-      predictedBuses.filter(
-        (bus) => bus.plate === focusPlate || view.contains([bus.lat, bus.lng])
-      ),
+      predictedBuses.length <= CULL_ABOVE
+        ? predictedBuses
+        : predictedBuses.filter(
+            (bus) => bus.plate === focusPlate || view.contains([bus.lat, bus.lng])
+          ),
     [focusPlate, predictedBuses, view]
   );
 
@@ -70,7 +77,7 @@ const LiveBusMarker = memo(function LiveBusMarker({
   following,
   onOpen,
 }: {
-  bus: LiveBus;
+  bus: PredictedBus;
   fleetMode: boolean;
   color: string;
   lineCode?: string;
@@ -79,6 +86,9 @@ const LiveBusMarker = memo(function LiveBusMarker({
   onOpen: (bus: LiveBus) => void;
 }) {
   const { plate, code, color: busColor, estimated } = bus;
+  const markerRef = useRef<LeafletMarker>(null);
+  const [start] = useState<[number, number]>(() => [bus.lat, bus.lng]);
+  useGlide(markerRef, bus);
   const bearing = Math.round((bus.bearing || 0) / 8) * 8;
   const icon = useMemo(() => {
     if (estimated) {
@@ -92,7 +102,8 @@ const LiveBusMarker = memo(function LiveBusMarker({
 
   return (
     <Marker
-      position={[bus.lat, bus.lng]}
+      ref={markerRef}
+      position={start}
       icon={icon}
       zIndexOffset={900}
       alt={
@@ -125,6 +136,94 @@ const LiveBusMarker = memo(function LiveBusMarker({
     </Marker>
   );
 });
+
+const GLIDE_TAU_S = 3;
+const GLIDE_MAX_SPEED = 14;
+const GLIDE_SNAP_M = 600;
+const GLIDE_REST_M = 0.4;
+const GLIDE_HOLD_M = 60;
+const METERS_PER_DEG_LAT = 110_540;
+const METERS_PER_DEG_LNG = 111_320;
+
+// Buses on a known path advance along it at a steady cruise speed (see glideStep), so
+// they keep moving between GPS fixes and stay on the route. Others chase the target in
+// a straight line.
+function useGlide(markerRef: RefObject<LeafletMarker | null>, bus: PredictedBus) {
+  const target = useRef(bus);
+  const shown = useRef({ lat: bus.lat, lng: bus.lng });
+  const along = useRef<{ path: PathIndex; value: number; speed: number } | null>(null);
+
+  useEffect(() => {
+    target.current = bus;
+  }, [bus]);
+
+  useEffect(() => {
+    let frame = 0;
+    let last = performance.now();
+
+    const step = (time: number) => {
+      frame = window.requestAnimationFrame(step);
+      const dt = Math.min((time - last) / 1000, 0.25);
+      last = time;
+      const marker = markerRef.current;
+      if (!marker || dt <= 0) return;
+
+      const goal = target.current;
+      const glide = goal.glide;
+
+      if (glide) {
+        if (along.current?.path !== glide.path) {
+          const located = locateOnPath(glide.path, shown.current);
+          along.current = {
+            path: glide.path,
+            value: located.dist <= GLIDE_SNAP_M ? located.along : glide.along,
+            speed: glide.speed,
+          };
+        }
+        const stepped = glideStep(
+          along.current.value,
+          along.current.speed,
+          glide.along,
+          glide.speed,
+          dt
+        );
+        along.current.value = stepped.along;
+        along.current.speed = stepped.speed;
+        const { point } = pointAlongPath(glide.path, stepped.along);
+        shown.current = point;
+        marker.setLatLng([point.lat, point.lng]);
+        return;
+      }
+
+      along.current = null;
+      const from = shown.current;
+      const mx = METERS_PER_DEG_LNG * Math.cos((from.lat * Math.PI) / 180);
+      const dx = (goal.lng - from.lng) * mx;
+      const dy = (goal.lat - from.lat) * METERS_PER_DEG_LAT;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 0.01) return;
+
+      const heading = (goal.bearing * Math.PI) / 180;
+      const forward = dx * Math.sin(heading) + dy * Math.cos(heading);
+      if (forward < 0 && dist < GLIDE_HOLD_M) return;
+
+      if (dist > GLIDE_SNAP_M || dist < GLIDE_REST_M) {
+        shown.current = { lat: goal.lat, lng: goal.lng };
+      } else {
+        const speed = Math.min(GLIDE_MAX_SPEED, dist / GLIDE_TAU_S);
+        const k = Math.min(dist, speed * dt) / dist;
+        shown.current = {
+          lat: from.lat + (dy * k) / METERS_PER_DEG_LAT,
+          lng: from.lng + (dx * k) / mx,
+        };
+      }
+      marker.setLatLng([shown.current.lat, shown.current.lng]);
+    };
+
+    frame = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(frame);
+  }, [markerRef]);
+}
 
 function FocusBus({
   plate,

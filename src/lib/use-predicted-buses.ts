@@ -9,6 +9,7 @@ import {
   predictBus,
   type BusMotion,
   type PathIndex,
+  type PredictedBus,
 } from "@/lib/predict-bus";
 
 const pathsByKey = new Map<string, PathIndex>();
@@ -63,7 +64,7 @@ export function usePredictedBuses(
   line: BusLine | null,
   variant: RouteVariant | null = null
 ) {
-  const [predicted, setPredicted] = useState(buses);
+  const [predicted, setPredicted] = useState<PredictedBus[]>(buses);
   const motion = useRef(new Map<string, BusMotion>());
   const busesRef = useRef(buses);
   const lineRef = useRef(line);
@@ -83,14 +84,19 @@ export function usePredictedBuses(
         const path = pathFor(bus, lineRef.current, variantRef.current);
         const previous = motion.current.get(bus.plate);
         const speed = estimateSpeed(previous, bus, path);
-        motion.current.set(bus.plate, {
+        const state: BusMotion = {
           plate: bus.plate,
           seenAt: bus.seenAt,
           speed,
           lat: bus.lat,
           lng: bus.lng,
-        });
-        return predictBus(bus, path, { plate: bus.plate, seenAt: bus.seenAt, speed, lat: bus.lat, lng: bus.lng }, now);
+          along: path === previous?.path ? previous?.along : undefined,
+        };
+        const result = predictBus(bus, path, state, now);
+        state.along = result.glide?.fixAlong;
+        state.path = path;
+        motion.current.set(bus.plate, state);
+        return result;
       });
       for (const plate of [...motion.current.keys()]) {
         if (!seen.has(plate)) motion.current.delete(plate);

@@ -5,7 +5,7 @@ import type { LiveBus, LiveBusStatus } from "@/lib/types";
 
 const REFRESH_MS = 3_000;
 const FLEET_REFRESH_MS = 15_000;
-const HOLD_MS = 75_000;
+const HOLD_MS = 100_000;
 
 type HeldBus = {
   bus: LiveBus;
@@ -32,18 +32,27 @@ function mergeHeld(hold: Map<string, HeldBus>, incoming: LiveBus[]) {
   return [...hold.values()].map((item) => item.bus);
 }
 
-async function fetchDirection(route: string, direction: "I" | "R") {
+async function fetchDirectionOnce(route: string, direction: "I" | "R") {
   try {
     const response = await fetch(
       `/api/live?route=${encodeURIComponent(route)}&direction=${direction}`,
       { cache: "no-store" }
     );
-    if (!response.ok) return [] as LiveBus[];
+    if (!response.ok) return null;
     const payload = (await response.json()) as { buses?: LiveBus[]; updatedAt?: string };
     return payload.buses ?? [];
   } catch {
-    return [] as LiveBus[];
+    return null;
   }
+}
+
+// A transient failure must not look like "no buses": it is retried once and reported as
+// null so the buses already on screen are kept instead of vanishing and popping back in.
+async function fetchDirection(route: string, direction: "I" | "R") {
+  const first = await fetchDirectionOnce(route, direction);
+  if (first) return first;
+  await new Promise((resolve) => window.setTimeout(resolve, 600));
+  return fetchDirectionOnce(route, direction);
 }
 
 export function useLiveBuses(
@@ -73,7 +82,13 @@ export function useLiveBuses(
       const groups = await Promise.all(directions.map((item) => fetchDirection(route, item)));
       if (cancelled || mine !== seq) return;
 
-      const incoming = uniqueBuses(groups.flat());
+      const answered = groups.filter((group): group is LiveBus[] => group !== null);
+      if (answered.length === 0) {
+        if (initial) setStatus("error");
+        return;
+      }
+
+      const incoming = uniqueBuses(answered.flat());
       const next = mergeHeld(hold, incoming);
       if (incoming.length === 0 && next.length === 0) {
         setStatus(initial ? "error" : "live");

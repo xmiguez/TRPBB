@@ -167,7 +167,7 @@ export function TripPlanner({
             type="button"
             onClick={useMyLocation}
             disabled={locating}
-            className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 py-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60 md:py-0"
           >
             <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
             Mi ubicación
@@ -177,7 +177,7 @@ export function TripPlanner({
               <button
                 type="button"
                 onClick={() => void shareTrip()}
-                className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                className="inline-flex items-center gap-1 py-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground md:py-0"
               >
                 <Share2 className="size-3" />
                 {shareNotice ?? "Compartir"}
@@ -192,7 +192,7 @@ export function TripPlanner({
                   onPickTarget(null);
                   onSelect(null);
                 }}
-                className="text-[11px] text-muted-foreground/70 transition-colors hover:text-muted-foreground"
+                className="py-1.5 text-[11px] text-muted-foreground/70 transition-colors hover:text-muted-foreground md:py-0"
               >
                 Limpiar
               </button>
@@ -221,8 +221,8 @@ export function TripPlanner({
           </p>
         ) : plans.length === 0 ? (
           <p className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">
-            No hay una línea directa ni un transbordo a menos de 500 m de esos
-            puntos.
+            No hay una línea directa ni un transbordo a menos de 1,5 km a pie de
+            esos puntos.
           </p>
         ) : !showAll && !arrivals.ready ? (
           <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">
@@ -729,8 +729,8 @@ function PlaceField({
   }, [awaitingAddress, geocoded, onSelect]);
 
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 px-0.5">
+    <div className="group space-y-1">
+      <div className="flex items-center gap-1.5 px-0.5 max-md:hidden">
         <span
           className="flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
           style={{ backgroundColor: color }}
@@ -739,7 +739,14 @@ function PlaceField({
         </span>
         <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
       </div>
-      <div className="flex gap-1.5">
+      <div className="flex items-center gap-1.5">
+        <span
+          aria-hidden="true"
+          className="flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white md:hidden"
+          style={{ backgroundColor: color }}
+        >
+          {letter}
+        </span>
         <div className="relative min-w-0 flex-1">
           <Input
             value={query}
@@ -771,18 +778,18 @@ function PlaceField({
           aria-label={`Marcar ${label.toLowerCase()} en el mapa`}
           title="En el mapa"
           className={cn(
-            "inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
+            "inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors max-md:w-10 max-md:justify-center max-md:px-0",
             picking
               ? "border-foreground bg-foreground text-background"
               : "border-border/50 text-muted-foreground hover:text-foreground"
           )}
         >
           <MousePointer2 className="size-3.5" />
-          Mapa
+          <span className="max-md:sr-only">Mapa</span>
         </button>
       </div>
       {selected && !showList && (
-        <div className="flex gap-3 px-0.5">
+        <div className="flex gap-3 px-0.5 max-md:hidden max-md:group-focus-within:flex">
           {(Object.keys(SLOT_LABEL) as SavedSlot[]).map((slot) => {
             const isSaved = saved[slot]?.id === selected.id;
             return (
@@ -791,7 +798,7 @@ function PlaceField({
                 type="button"
                 onClick={() => setSavedPlace(slot, isSaved ? null : selected)}
                 aria-pressed={isSaved}
-                className="text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                className="py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground md:py-0"
               >
                 {isSaved ? `✓ ${SLOT_LABEL[slot]}` : `Guardar como ${SLOT_LABEL[slot]}`}
               </button>
@@ -811,7 +818,7 @@ function PlaceField({
           <button
             type="button"
             onClick={() => setReporting(true)}
-            className="inline-flex items-center gap-1 px-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex items-center gap-1 px-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground max-md:hidden max-md:group-focus-within:inline-flex"
           >
             <Flag className="size-3" />
             ¿Mal ubicada? Reportar
@@ -819,7 +826,7 @@ function PlaceField({
         )
       )}
       {showList && (
-        <ul className="max-h-72 overflow-y-auto rounded-lg border border-border/80 bg-background">
+        <ul className="max-h-56 overflow-y-auto md:max-h-72 rounded-lg border border-border/80 bg-background">
           {visible.length === 0 ? (
             <li className="px-3 py-2 text-xs text-muted-foreground">
               {searching ? "Buscando dirección…" : "Sin coincidencias"}

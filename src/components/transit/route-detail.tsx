@@ -66,7 +66,7 @@ export function RouteDetail({
                     type="button"
                     onClick={() => onSelectVariant(item.id)}
                     className={cn(
-                      "rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                      "rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors max-md:px-3 max-md:py-1.5 max-md:text-xs",
                       item.id === variant.id
                         ? "bg-foreground text-background"
                         : "text-muted-foreground hover:text-foreground"
@@ -82,7 +82,7 @@ export function RouteDetail({
                 type="button"
                 onClick={onClose}
                 aria-label="Cerrar recorrido"
-                className="rounded p-0.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+                className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground max-md:p-2"
               >
                 <X className="size-3.5" />
               </button>
@@ -111,7 +111,7 @@ export function RouteDetail({
           <button
             type="button"
             onClick={() => setReporting(true)}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground max-md:-my-1 max-md:py-2"
           >
             <Flag className="size-3" />
             Reportar un problema
@@ -140,7 +140,7 @@ export function RouteDetail({
             <li
               key={stop.id}
               className={cn(
-                "flex gap-2 py-1 text-[12px] leading-snug",
+                "flex gap-2 py-1 text-[12px] leading-snug max-md:py-1.5 max-md:text-[13px]",
                 endpoint ? "text-foreground" : "text-muted-foreground"
               )}
             >
