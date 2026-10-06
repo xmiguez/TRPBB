@@ -126,6 +126,8 @@ export type PlanTimes = {
   destSeconds: number;
   /** Every leg of the plan has a bus reporting on its line right now. */
   reporting: boolean;
+  /** Epoch ms the other fields are relative to, so a clock time does not drift as the screen ages. */
+  computedAt: number;
 };
 
 const visits = new Map<number, { service: number; seq: number }[]>();
@@ -179,7 +181,21 @@ function normalize(value: string) {
 }
 
 const BUS_MPS = 5.5;
-const WALK_MPS = 1.3;
+/**
+ * Walking distances in the plan are straight lines between points, while people follow
+ * streets: about 20% longer in a city grid. Folding that into the speed keeps every
+ * walking time realistic without changing the distances shown.
+ */
+const WALK_DETOUR = 1.2;
+const WALK_MPS = 1.3 / WALK_DETOUR;
+/** Be on the platform this long before the published departure (gates, finding the platform). */
+const TRAIN_BOARD_BUFFER_S = 120;
+/** From the train stopping to being out of the station and walking. */
+const TRAIN_EXIT_S = 60;
+
+export function walkSeconds(meters: number) {
+  return meters / WALK_MPS;
+}
 const DWELL_S = 10;
 const DEFAULT_HEADWAY_S = 360;
 const TRANSFER_BUFFER_S = 120;
@@ -390,16 +406,18 @@ export function estimatePlanTimes(
 
   if (plan.legs[0].mode === "train") {
     const leg = plan.legs[0];
-    const ride = trainRide(leg, walkToBoard);
+    const ride = trainRide(leg, walkToBoard + TRAIN_BOARD_BUFFER_S);
     const boardAt = ride?.departIn ?? Math.max(walkToBoard, TRAIN_HEADWAY_S);
-    let elapsed = ride?.arriveIn ?? boardAt + rideSeconds(leg);
+    let elapsed = ride ? ride.arriveIn + TRAIN_EXIT_S : boardAt + rideSeconds(leg);
     let caught = ride != null;
     if (next) {
       elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
       if (next.mode === "train") {
-        const nextRide = trainRide(next, elapsed);
+        const nextRide = trainRide(next, elapsed + TRAIN_BOARD_BUFFER_S);
         caught = caught && nextRide != null;
-        elapsed = nextRide?.arriveIn ?? elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
+        elapsed = nextRide
+          ? nextRide.arriveIn + TRAIN_EXIT_S
+          : elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
       } else {
         const connection = connectBus(next, elapsed);
         caught = caught && connection.caught;
@@ -409,9 +427,10 @@ export function estimatePlanTimes(
     return {
       plate: ride ? `${leg.code}-${leg.serviceId.endsWith("-R") ? "R" : "I"}-${ride.label}` : null,
       waitSeconds: ride ? ride.departIn : null,
-      leaveInSeconds: ride ? ride.departIn - walkToBoard : null,
+      leaveInSeconds: ride ? ride.departIn - walkToBoard - TRAIN_BOARD_BUFFER_S : null,
       destSeconds: elapsed + walkFromAlight,
       reporting: caught,
+      computedAt: now,
     };
   }
 
@@ -428,9 +447,11 @@ export function estimatePlanTimes(
   let secondCaught = next == null;
   if (next?.mode === "train") {
     elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
-    const nextRide = trainRide(next, elapsed);
+    const nextRide = trainRide(next, elapsed + TRAIN_BOARD_BUFFER_S);
     secondCaught = nextRide != null;
-    elapsed = nextRide?.arriveIn ?? elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
+    elapsed = nextRide
+      ? nextRide.arriveIn + TRAIN_EXIT_S
+      : elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
   } else if (next) {
     elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
     const connection = connectBus(next, elapsed);
@@ -443,6 +464,7 @@ export function estimatePlanTimes(
     leaveInSeconds: wait == null ? null : wait - walkToBoard,
     destSeconds: elapsed + walkFromAlight,
     reporting: catchable != null && secondCaught,
+    computedAt: now,
   };
 }
 
@@ -475,14 +497,10 @@ function projectSegment(from: Coordinates, to: Coordinates, point: Coordinates) 
   };
 }
 
-export function metersUntilBoard(serviceId: string, boardIndex: number, bus: Coordinates) {
+/** Metres along the service, or `null` if the fix is too far from the path. */
+export function busAlongService(serviceId: string, bus: Coordinates) {
   const route = routePoints.get(serviceId);
-  if (!route || boardIndex < 0 || boardIndex >= route.length) return null;
-
-  let boardAlong = 0;
-  for (let index = 0; index < boardIndex; index += 1) {
-    boardAlong += meters(route[index], route[index + 1]);
-  }
+  if (!route || route.length < 2) return null;
 
   let traveled = 0;
   let nearestOffset = Number.POSITIVE_INFINITY;
@@ -496,8 +514,25 @@ export function metersUntilBoard(serviceId: string, boardIndex: number, bus: Coo
     traveled += segment.length;
   }
 
-  if (nearestOffset > ON_ROUTE_METERS || nearestAlong > boardAlong + PASSED_METERS) return null;
-  return Math.max(0, boardAlong - nearestAlong);
+  if (nearestOffset > ON_ROUTE_METERS) return null;
+  return nearestAlong;
+}
+
+function stopAlongService(serviceId: string, boardIndex: number) {
+  const route = routePoints.get(serviceId);
+  if (!route || boardIndex < 0 || boardIndex >= route.length) return null;
+  let boardAlong = 0;
+  for (let index = 0; index < boardIndex; index += 1) {
+    boardAlong += meters(route[index], route[index + 1]);
+  }
+  return boardAlong;
+}
+
+export function metersUntilBoard(serviceId: string, boardIndex: number, bus: Coordinates) {
+  const along = busAlongService(serviceId, bus);
+  const boardAlong = stopAlongService(serviceId, boardIndex);
+  if (along == null || boardAlong == null || along > boardAlong + PASSED_METERS) return null;
+  return Math.max(0, boardAlong - along);
 }
 
 const cumulativeMeters = new Map<string, number[]>();

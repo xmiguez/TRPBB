@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
 import { metersBetween } from "@/lib/predict-bus";
 import { BUS_LINES } from "@/lib/routes";
-import { busEtaSeconds, estimatePlanTimes, planTrips, type TripPlace } from "@/lib/plan-trip";
+import {
+  busEtaSeconds,
+  estimatePlanTimes,
+  planTrips,
+  walkSeconds,
+  type TripPlace,
+} from "@/lib/plan-trip";
 
 function place(stop: { id: string; name: string; lat: number; lng: number }): TripPlace {
   return { id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng };
@@ -96,7 +102,7 @@ describe("planTrips", () => {
     const plan = planTrips(changeFrom, changeTo).find((item) => item.legs.length > 1)!;
     const without = estimatePlanTimes({ ...plan, transferWalk: 0 }, null);
     const walking = estimatePlanTimes({ ...plan, transferWalk: 130 }, null);
-    expect(walking.destSeconds - without.destSeconds).toBeCloseTo(100, 0);
+    expect(walking.destSeconds - without.destSeconds).toBeCloseTo(walkSeconds(130), 0);
   });
 
   it("lists the quickest trips first and keeps them in the cut", () => {
@@ -116,7 +122,7 @@ describe("planTrips", () => {
       .filter((item) => item.legs.length === 1)
       .reduce((best, item) => (item.boardWalk < best.boardWalk ? item : best));
     const blind = estimatePlanTimes(plan, null);
-    const reachable = Math.ceil((plan.boardWalk / 1.3) * 5.5) + 50;
+    const reachable = Math.ceil(walkSeconds(plan.boardWalk) * 5.5) + 50;
     const close = estimatePlanTimes(plan, { plate: "ZZZZ99", meters: reachable });
     expect(close.waitSeconds).not.toBeNull();
     expect(close.reporting).toBe(true);
@@ -125,7 +131,7 @@ describe("planTrips", () => {
 
   it("skips buses you cannot reach in time and takes the next one", () => {
     const plan = planTrips(from, to).find((item) => item.boardWalk >= 150)!;
-    const walk = plan.boardWalk / 1.3;
+    const walk = walkSeconds(plan.boardWalk);
     const gone = { plate: "GONE01", meters: 20 };
     const next = { plate: "NEXT02", meters: Math.ceil(walk * 5.5) + 1500 };
 
@@ -142,7 +148,7 @@ describe("planTrips", () => {
     const night = Date.parse("2026-10-05T03:00:00-03:00");
     const plan = planTrips(changeFrom, changeTo).find((item) => item.legs.length > 1)!;
     const ahead = { plate: "AHEAD1", meters: 20 };
-    const firstBus = { plate: "FIRST1", meters: Math.ceil((plan.boardWalk / 1.3) * 5.5) + 200 };
+    const firstBus = { plate: "FIRST1", meters: Math.ceil(walkSeconds(plan.boardWalk) * 5.5) + 200 };
     expect(estimatePlanTimes(plan, firstBus, ahead, night).reporting).toBe(false);
     const later = { plate: "LATER1", meters: 40_000 };
     expect(estimatePlanTimes(plan, firstBus, [ahead, later], night).reporting).toBe(true);
@@ -165,7 +171,7 @@ describe("planTrips", () => {
     const kinds = (plan: { legs: { mode?: "train" }[] }) =>
       plan.legs.map((leg) => (leg.mode === "train" ? "train" : "bus")).join(">");
     const reachable = (plan: { boardWalk: number }) => [
-      { plate: "BUS001", meters: Math.ceil((plan.boardWalk / 1.3) * 5.5) + 300 },
+      { plate: "BUS001", meters: Math.ceil(walkSeconds(plan.boardWalk) * 5.5) + 300 },
     ];
 
     it("plans a direct train between two stations", () => {
@@ -275,9 +281,11 @@ describe("planTrips", () => {
 
   it("tells how long you can wait before leaving", () => {
     const [plan] = planTrips(from, to);
-    const walkSeconds = plan.boardWalk / 1.3;
     const far = estimatePlanTimes(plan, { plate: "ZZZZ99", meters: 3000 });
-    expect(far.leaveInSeconds).toBeCloseTo((far.waitSeconds ?? 0) - walkSeconds, 5);
+    expect(far.leaveInSeconds).toBeCloseTo(
+      (far.waitSeconds ?? 0) - walkSeconds(plan.boardWalk),
+      5
+    );
     expect(far.leaveInSeconds).toBeGreaterThan(0);
     expect(estimatePlanTimes(plan, null).leaveInSeconds).toBeNull();
   });

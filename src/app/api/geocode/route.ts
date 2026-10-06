@@ -7,6 +7,7 @@ import {
 } from "@/lib/geocode-address";
 import { placeLabel, reverseLabel, type NominatimPlace } from "@/lib/nominatim-label";
 import type { TripPlace } from "@/lib/plan-trip";
+import { mergePlaces, nominatimPoi, photonPlace, type PhotonFeature } from "@/lib/place-search";
 import { clientKey, RateLimiter, SerialThrottle, TtlCache } from "@/lib/server-guards";
 
 function addressRank(place: TripPlace) {
@@ -34,7 +35,35 @@ const CACHE_HEADERS = {
   "Cache-Control": "public, s-maxage=600, stale-while-revalidate=3600",
 };
 
-async function searchNominatim(query: string): Promise<TripPlace[]> {
+async function searchPhoton(query: string): Promise<TripPlace[]> {
+  const url = new URL("https://photon.komoot.io/api/");
+  url.searchParams.set("q", query);
+  url.searchParams.set("limit", "10");
+  url.searchParams.set("lat", "-36.827");
+  url.searchParams.set("lon", "-73.0503");
+  url.searchParams.set("location_bias_scale", "0.4");
+  url.searchParams.set(
+    "bbox",
+    `${GEO_BOUNDS.minLng},${GEO_BOUNDS.minLat},${GEO_BOUNDS.maxLng},${GEO_BOUNDS.maxLat}`
+  );
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: "application/json", "User-Agent": "TRPBB/0.1 (planificador Gran Concepcion)" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) return [];
+    const payload = (await response.json()) as { features?: PhotonFeature[] };
+    return (payload.features ?? []).flatMap((feature) => {
+      const place = photonPlace(feature);
+      return place && inBounds(place.lat, place.lng) ? [place] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function searchNominatim(query: string, bounded = false): Promise<TripPlace[]> {
   const url = new URL("https://nominatim.openstreetmap.org/search");
   url.searchParams.set("q", query);
   url.searchParams.set("format", "jsonv2");
@@ -46,7 +75,7 @@ async function searchNominatim(query: string): Promise<TripPlace[]> {
     "viewbox",
     `${GEO_BOUNDS.minLng},${GEO_BOUNDS.maxLat},${GEO_BOUNDS.maxLng},${GEO_BOUNDS.minLat}`
   );
-  url.searchParams.set("bounded", "0");
+  url.searchParams.set("bounded", bounded ? "1" : "0");
 
   const response = await nominatimGate.run(() =>
     fetch(url, {
@@ -65,6 +94,12 @@ async function searchNominatim(query: string): Promise<TripPlace[]> {
   return payload.flatMap((item) => {
     const lat = Number(item.lat);
     const lng = Number(item.lon);
+    const poi = nominatimPoi(item);
+    if (poi) {
+      if (seen.has(poi.id) || !inBounds(poi.lat, poi.lng)) return [];
+      seen.add(poi.id);
+      return [poi];
+    }
     const label = placeLabel(item);
     const key = label.toLowerCase();
     const id = `place:${item.place_id ?? label}:${lat.toFixed(5)},${lng.toFixed(5)}`;
@@ -180,7 +215,12 @@ export async function GET(request: NextRequest) {
           ? `${query}, Chile`
           : `${query}, Concepción, Chile`;
 
-    const [exact, named] = await Promise.all([overpass, searchNominatim(nominatimQuery)]);
+    const isAddress = Boolean(parsed.street && parsed.number);
+    const [exact, named, photon] = await Promise.all([
+      overpass,
+      searchNominatim(isAddress ? nominatimQuery : query, !isAddress),
+      isAddress ? Promise.resolve<TripPlace[]>([]) : searchPhoton(query),
+    ]);
     const rankedAddress = [...exact, ...named.filter((place) => place.kind === "address")].sort(
       (left, right) => addressRank(left) - addressRank(right)
     )[0];
@@ -195,9 +235,11 @@ export async function GET(request: NextRequest) {
 
     const places = guessed
       ? [guessed, ...named.filter((place) => place.kind !== "street" && place.id !== guessed.id)]
-      : named;
+      : isAddress
+        ? named
+        : mergePlaces([photon, named], query);
 
-    const result = places.slice(0, 8);
+    const result = places.slice(0, isAddress ? 8 : 10);
     // A guess made without house-number data usually means the Overpass mirrors
     // failed; do not pin it in any cache so the next search can do better.
     const degraded = Boolean(parsed.street && parsed.number && exact.length === 0);

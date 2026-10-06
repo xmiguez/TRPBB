@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
-import { arrivalsAtStop, formatEta } from "@/lib/stop-eta";
+import { BUS_LINES } from "@/lib/routes";
+import { arrivalsAtStop, formatEta, marksAtStop, progressAtStops, progressByPlate } from "@/lib/stop-eta";
 import type { LiveBus } from "@/lib/types";
 
 const now = Date.parse("2026-01-01T12:00:00Z");
@@ -8,6 +9,7 @@ const line = MAP_STOPS.find((stop) => stop.lines.length > 0)!.lines[0];
 const stops = stopsForService(line.serviceId);
 const target = stops[Math.min(10, stops.length - 1)];
 const targetStop = MAP_STOPS.find((stop) => stop.id === target.id)!;
+const points = stops.map((stop) => ({ id: stop.id, lat: stop.lat, lng: stop.lng }));
 
 function busAt(stop: { lat: number; lng: number }, plate: string): LiveBus {
   return {
@@ -42,5 +44,65 @@ describe("formatEta", () => {
     expect(formatEta(10)).toBe("llegando");
     expect(formatEta(65)).toBe("1 min");
     expect(formatEta(400)).toBe("7 min");
+  });
+});
+
+describe("progressAtStops", () => {
+  it("ticks stops already behind the bus and labels the next one", () => {
+    const bus = busAt(stops[8], "RWTK95");
+    const progress = progressAtStops(line.serviceId, points, bus, now);
+    expect(progress).not.toBeNull();
+    const passed = progress!.filter((item) => item.state === "passed");
+    expect(passed.length).toBeGreaterThan(0);
+    expect(progress![0].state).toBe("passed");
+    const current = progress!.find((item) => item.state === "next" || item.state === "arriving");
+    expect(current).toBeDefined();
+    expect(current!.label).toBeTruthy();
+    const currentIndex = progress!.indexOf(current!);
+    expect(progress!.slice(0, currentIndex).every((item) => item.state === "passed")).toBe(true);
+  });
+
+  it("says llegando when the bus is on that stop", () => {
+    const bus = busAt(stops[8], "HERE01");
+    const progress = progressAtStops(line.serviceId, [points[8]], bus, now);
+    expect(progress?.[0].state).toBe("arriving");
+    expect(progress?.[0].label).toBe("llegando");
+  });
+
+  it("does not mark the list when the bus is off the route", () => {
+    const bus = busAt({ lat: -33.45, lng: -70.66 }, "AWAY01");
+    expect(progressAtStops(line.serviceId, points.slice(0, 6), bus, now)).toBeNull();
+  });
+
+  it("does not tick the whole 42U list when the bus is still at the start", () => {
+    const variant = BUS_LINES.find((item) => item.code === "42U")!.variants[0];
+    const landmarks = variant.landmarks.map((stop) => ({
+      id: stop.id,
+      lat: stop.coordinates.lat,
+      lng: stop.coordinates.lng,
+    }));
+    const bus = busAt(landmarks[0], "CGXR99");
+    const progress = progressAtStops(variant.id, landmarks, bus, now);
+    expect(progress).not.toBeNull();
+    expect(progress!.at(-1)?.state).not.toBe("passed");
+    const current = progress!.find((item) => item.state === "next" || item.state === "arriving");
+    expect(current).toBeDefined();
+    expect(progress!.filter((item) => item.state === "passed").length).toBeLessThan(progress!.length / 2);
+  });
+
+  it("keeps a separate progress for each plate", () => {
+    const behind = busAt(stops[2], "BEHIND");
+    const ahead = busAt(stops[8], "AHEAD1");
+    const byPlate = progressByPlate(line.serviceId, points, [behind, ahead], now);
+    const behindPassed = byPlate.BEHIND.filter((item) => item.state === "passed").length;
+    const aheadPassed = byPlate.AHEAD1.filter((item) => item.state === "passed").length;
+    expect(aheadPassed).toBeGreaterThan(behindPassed);
+    const atEarlyStop = marksAtStop(byPlate, 0, "AHEAD1");
+    expect(atEarlyStop.map((item) => item.plate)).toEqual(["AHEAD1"]);
+    expect(atEarlyStop[0].mark.state).toBe("passed");
+    const later = Math.min(8, points.length - 1);
+    const atLaterStop = marksAtStop(byPlate, later, "AHEAD1");
+    expect(atLaterStop.map((item) => item.plate)).toEqual(["AHEAD1"]);
+    expect(atLaterStop[0].mark.state).not.toBe("passed");
   });
 });

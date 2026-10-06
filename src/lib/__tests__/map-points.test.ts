@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAP_POINT_LABEL, placeFromLatLng } from "../../components/transit/map/helpers";
+import { MAP_POINT_LABEL, placeFromLatLng, visibleCenterShift, visibleFitPadding } from "../../components/transit/map/helpers";
 import { MAP_STOPS } from "../map-stops";
 import { reverseLabel } from "../nominatim-label";
 
@@ -16,6 +16,29 @@ describe("placeFromLatLng", () => {
     const stop = MAP_STOPS[0];
     const place = placeFromLatLng(stop.lat, stop.lng, stop);
     expect(place).toMatchObject({ id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng });
+  });
+});
+
+describe("visibleCenterShift", () => {
+  it("moves the aim up by half the sheet so the view sits above Líneas/Ir", () => {
+    expect(visibleCenterShift({ x: 390, y: 844 }, { bottom: 400, left: 0 })).toEqual({
+      x: 0,
+      y: 200,
+    });
+  });
+
+  it("moves the aim right by half the side panel on desktop", () => {
+    expect(visibleCenterShift({ x: 1280, y: 800 }, { bottom: 0, left: 364 })).toEqual({
+      x: -182,
+      y: 0,
+    });
+  });
+
+  it("pads fitBounds by the full sheet, not only half of it", () => {
+    expect(visibleFitPadding({ x: 390, y: 844 }, { bottom: 400, left: 0 })).toEqual({
+      paddingTopLeft: [40, 56],
+      paddingBottomRight: [40, 440],
+    });
   });
 });
 

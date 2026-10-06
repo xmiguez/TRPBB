@@ -177,7 +177,7 @@ export function TransitShell() {
   const visibleBuses = focusedPlate
     ? liveBuses.filter((bus) => bus.plate === focusedPlate)
     : liveBuses;
-  const variantBuses = visibleBuses.filter((bus) => bus.direction === liveDirection);
+  const variantBuses = liveBuses.filter((bus) => bus.direction === liveDirection);
   const walkSegments = useMemo(() => {
     if (mode !== "plan" || !trip) return [];
     const first = trip.legs[0];
@@ -281,8 +281,17 @@ export function TransitShell() {
         ? trip
           ? ({ kind: "trip", plan: trip } as const)
           : null
-        : selectedLine && selectedVariant
-          ? ({ kind: "line", line: selectedLine, variant: selectedVariant } as const)
+          : selectedLine && selectedVariant
+          ? ({
+              kind: "line" as const,
+              line: selectedLine,
+              variant: selectedVariant,
+              bus: focusedPlate
+                ? (variantBuses.find((item) => item.plate === focusedPlate) ??
+                  liveBuses.find((item) => item.plate === focusedPlate) ??
+                  null)
+                : null,
+            })
           : null;
   const sheetVars = {
     "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : SHEET_PEEK_HEIGHT,
@@ -619,6 +628,8 @@ export function TransitShell() {
                   }}
                   buses={variantBuses}
                   liveStatus={live.status}
+                  focusPlate={focusedPlate}
+                  onFocusPlate={setFocusedPlate}
                   className="max-md:border-t-0"
                 />
               </div>

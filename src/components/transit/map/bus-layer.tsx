@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "reac
 import type { Marker as LeafletMarker } from "leaflet";
 import { Marker, Popup, useMap } from "react-leaflet";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
-import { readableRouteColor } from "@/components/transit/map/helpers";
+import { latLngForVisibleView, readableRouteColor } from "@/components/transit/map/helpers";
 import { useViewport } from "@/components/transit/map/hooks";
 import { glideStep, locateOnPath, pointAlongPath, type PathIndex, type PredictedBus } from "@/lib/predict-bus";
 import { usePredictedBuses } from "@/lib/use-predicted-buses";
@@ -190,6 +190,10 @@ function useGlide(markerRef: RefObject<LeafletMarker | null>, bus: PredictedBus)
         along.current.value = stepped.along;
         along.current.speed = stepped.speed;
         const { point } = pointAlongPath(glide.path, stepped.along);
+        const moved =
+          Math.abs(point.lat - shown.current.lat) > 1e-7 ||
+          Math.abs(point.lng - shown.current.lng) > 1e-7;
+        if (!moved) return;
         shown.current = point;
         marker.setLatLng([point.lat, point.lng]);
         return;
@@ -242,7 +246,8 @@ function FocusBus({
     }
     if (!bus || bus.plate !== plate || seen.current === plate) return;
     seen.current = plate;
-    map.flyTo([bus.lat, bus.lng], Math.max(map.getZoom(), 15), { duration: 0.45 });
+    const zoom = Math.max(map.getZoom(), 15);
+    map.flyTo(latLngForVisibleView(map, [bus.lat, bus.lng], zoom), zoom, { duration: 0.45 });
   }, [bus, map, plate]);
 
   return null;

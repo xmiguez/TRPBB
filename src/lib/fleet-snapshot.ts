@@ -86,8 +86,8 @@ async function loadFleet(): Promise<FleetPayload> {
   };
 }
 
-export function fleetPayload() {
-  if (cache && Date.now() - cache.at < TTL_MS) {
+export function fleetPayload(maxAgeMs = TTL_MS) {
+  if (cache && Date.now() - cache.at < maxAgeMs) {
     return Promise.resolve(cache.payload);
   }
   if (inflight) return inflight;

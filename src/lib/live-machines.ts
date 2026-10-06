@@ -12,7 +12,37 @@ type MachinePayload = {
   }>;
 };
 
-export async function fetchRouteMachines(
+const ROUTE_TTL_MS = 2_500;
+const FETCH_TIMEOUT_MS = 8_000;
+const routeCache = new Map<string, { at: number; buses: LiveBus[] }>();
+const routeInflight = new Map<string, Promise<LiveBus[]>>();
+
+/**
+ * Many clients (and the fleet scrape) ask for the same route within seconds. Sharing one
+ * upstream request per route/direction cuts latency and keeps the origin from throttling us.
+ */
+export function fetchRouteMachines(route: string, direction: "I" | "R"): Promise<LiveBus[]> {
+  const key = `${route}|${direction}`;
+  const cached = routeCache.get(key);
+  if (cached && Date.now() - cached.at < ROUTE_TTL_MS) {
+    return Promise.resolve(cached.buses);
+  }
+  const pending = routeInflight.get(key);
+  if (pending) return pending;
+
+  const request = requestRouteMachines(route, direction)
+    .then((buses) => {
+      routeCache.set(key, { at: Date.now(), buses });
+      return buses;
+    })
+    .finally(() => {
+      routeInflight.delete(key);
+    });
+  routeInflight.set(key, request);
+  return request;
+}
+
+async function requestRouteMachines(
   route: string,
   direction: "I" | "R"
 ): Promise<LiveBus[]> {
@@ -29,6 +59,7 @@ export async function fetchRouteMachines(
       Accept: "application/json",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
 
   if (!response.ok) {

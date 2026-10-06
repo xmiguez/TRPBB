@@ -18,8 +18,9 @@ describe("planificador con Biotren", () => {
     const plans = planTrips(station("Hualqui"), station("Mercado"));
     const train = plans.find((plan) => plan.legs.length === 1 && plan.legs[0].mode === "train");
     expect(train?.legs[0].code).toBe("L1");
-    const times = estimatePlanTimes(train!, null, null, MONDAY_10AM);
+    const times = estimatePlanTimes(train!, null, null, Date.parse("2026-10-05T09:45:00-03:00"));
     expect(times.reporting).toBe(true);
+    expect(times.leaveInSeconds).toBeGreaterThan(0);
     expect(times.destSeconds).toBeGreaterThan(40 * 60);
     expect(times.destSeconds).toBeLessThan(90 * 60);
   });

@@ -1,11 +1,14 @@
 "use client";
 
+import { useMemo } from "react";
 import { ArrowRight } from "lucide-react";
 import type { TripPlan } from "@/lib/plan-trip";
-import type { BusLine, RouteVariant } from "@/lib/types";
+import { nextStopOf, progressAtStops } from "@/lib/stop-eta";
+import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
+import { useNow } from "@/lib/use-now";
 
 type PeekSummaryProps =
-  | { kind: "line"; line: BusLine; variant: RouteVariant; onExpand: () => void }
+  | { kind: "line"; line: BusLine; variant: RouteVariant; bus: LiveBus | null; onExpand: () => void }
   | { kind: "trip"; plan: TripPlan; onExpand: () => void };
 
 /** One-line recap shown when the bottom sheet is lowered, so the map keeps the focus. */
@@ -35,7 +38,35 @@ function Chip({ code, color }: { code: string; color: string }) {
   );
 }
 
-function LineRecap({ line, variant }: { line: BusLine; variant: RouteVariant }) {
+function LineRecap({
+  line,
+  variant,
+  bus,
+}: {
+  line: BusLine;
+  variant: RouteVariant;
+  bus: LiveBus | null;
+}) {
+  const now = useNow(bus ? 5_000 : 60_000);
+  const next = useMemo(() => {
+    if (!bus) return null;
+    const progress = progressAtStops(
+      variant.id,
+      variant.landmarks.map((stop) => ({
+        id: stop.id,
+        lat: stop.coordinates.lat,
+        lng: stop.coordinates.lng,
+      })),
+      bus,
+      now
+    );
+    const current = nextStopOf(progress ?? undefined);
+    if (!current) return null;
+    const stop = variant.landmarks.find((item) => item.id === current.stopId);
+    if (!stop) return null;
+    return { name: stop.name, label: current.label };
+  }, [bus, now, variant]);
+
   return (
     <span className="min-w-0 flex-1">
       <span className="flex items-center gap-1.5">
@@ -43,8 +74,13 @@ function LineRecap({ line, variant }: { line: BusLine; variant: RouteVariant }) 
         <span className="truncate text-[13px] font-medium">{variant.destination}</span>
       </span>
       <span className="mt-1 block truncate text-[11px] text-muted-foreground">
-        {variant.id.endsWith("-R") ? "Vuelta" : "Ida"}
-        {variant.schedule ? ` · ${variant.schedule}` : ""}
+        {next
+          ? next.label
+            ? `${next.name} · ${next.label}`
+            : next.name
+          : variant.id.endsWith("-R")
+            ? "Vuelta"
+            : "Ida"}
       </span>
     </span>
   );

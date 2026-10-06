@@ -148,7 +148,10 @@ function projectSegment(point, start, end) {
 }
 
 function buildPath(service) {
-  const stopPoints = service.stops.map((stopId) => stops.get(stopId)).filter(Boolean);
+  const stopPoints = service.stops.flatMap((stopId) => {
+    const stop = stops.get(stopId);
+    return stop ? [stop] : [];
+  });
   const shape = shapes.get(service.shapeId);
   if (!shape?.length || shape.length < 2) {
     return stopPoints.map((stop) => ({

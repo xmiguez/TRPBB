@@ -10,7 +10,14 @@ import {
   type ZoomAnimEvent,
 } from "leaflet";
 import { useMap } from "react-leaflet";
-import { frameSignature, mapZooming, readSheetInsets } from "@/components/transit/map/helpers";
+import {
+  frameSignature,
+  latLngForVisibleView,
+  mapZooming,
+  readSheetInsets,
+  visibleCenterShift,
+  visibleFitPadding,
+} from "@/components/transit/map/helpers";
 import type { UserLocation } from "@/components/transit/map/types";
 import { useLatest } from "@/lib/use-latest";
 
@@ -38,16 +45,9 @@ export function FlyToStop({
     const stop = target.current;
     if (!nonce || !stop) return;
     const zoom = Math.max(map.getZoom(), 17);
-    // Aim for the middle of what the sheet and the stop card leave uncovered.
-    const insets = readSheetInsets(map.getContainer());
-    const size = map.getSize();
-    const covered = Math.min(insets.bottom > 0 ? insets.bottom + STOP_CARD_RESERVE : 0, size.y * 0.7);
-    const shift = Math.min(insets.left, size.x * 0.5);
-    const center = map.unproject(
-      map.project([stop.lat, stop.lng], zoom).add([-shift / 2, covered / 2]),
-      zoom
-    );
-    map.flyTo(center, zoom, { duration: 0.8 });
+    map.flyTo(latLngForVisibleView(map, [stop.lat, stop.lng], zoom, STOP_CARD_RESERVE), zoom, {
+      duration: 0.8,
+    });
   }, [map, nonce, target]);
   return null;
 }
@@ -361,6 +361,7 @@ export function MapFrame({
   }, [map]);
 
   const fitted = useRef("");
+  const lastInsets = useRef<{ bottom: number; left: number } | null>(null);
 
   const showPositions = useCallback(
     (next: LatLngExpression[], force: boolean) => {
@@ -376,16 +377,9 @@ export function MapFrame({
       map.once("moveend", release);
       window.setTimeout(release, 700);
 
-      // Keep the route inside the part of the map the sheet leaves free, never
-      // letting the covered strip swallow more than what stays visible.
-      const size = map.getSize();
-      const bottom = Math.min(insets.bottom, size.y * 0.6);
-      const left = Math.min(insets.left, size.x * 0.5);
-      const top = insets.bottom > 0 ? 64 : 40;
       const bounds = latLngBounds(next.length === 1 ? [next[0], next[0]] : next);
       map.fitBounds(bounds, {
-        paddingTopLeft: [40 + left, top],
-        paddingBottomRight: [40, 40 + bottom],
+        ...visibleFitPadding(map.getSize(), insets),
         maxZoom: 16,
       });
     },
@@ -405,10 +399,31 @@ export function MapFrame({
     showPositions(positions, false);
   }, [positions, showPositions]);
 
-  // Opening or closing the sheet re-frames the route, unless the user took the map over.
+  // Opening or closing Líneas/Ir re-frames into the uncovered strip.
   useEffect(() => {
-    showPositions(positionsRef.current, false);
-  }, [positionsRef, sheetKey, showPositions]);
+    const insets = readSheetInsets(map.getContainer());
+    const previous = lastInsets.current;
+    lastInsets.current = insets;
+    if (skipFit) {
+      if (!previous) return;
+      const size = map.getSize();
+      const from = visibleCenterShift(size, previous);
+      const to = visibleCenterShift(size, insets);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      if (dx === 0 && dy === 0) return;
+      programmatic.current = true;
+      const release = () => {
+        programmatic.current = false;
+      };
+      map.once("moveend", release);
+      window.setTimeout(release, 400);
+      map.panBy([dx, dy], { animate: true, duration: 0.2 });
+      return;
+    }
+    userMoved.current = false;
+    showPositions(positionsRef.current, true);
+  }, [map, positionsRef, sheetKey, showPositions, skipFit]);
 
   return null;
 }
@@ -419,11 +434,13 @@ export function FocusUser({
   location,
   follow,
   token,
+  sheetKey = "",
   onUserMove,
 }: {
   location: UserLocation | null;
   follow: boolean;
   token: number;
+  sheetKey?: string;
   onUserMove: () => void;
 }) {
   const map = useMap();
@@ -457,17 +474,17 @@ export function FocusUser({
     };
     map.once("moveend", release);
     window.setTimeout(release, 700);
+    const zoom = Math.max(map.getZoom(), LOCATION_ZOOM);
+    const target = latLngForVisibleView(map, [location.lat, location.lng], zoom);
     if (!didFly.current || recenter) {
       didFly.current = true;
-      map.flyTo([location.lat, location.lng], Math.max(map.getZoom(), LOCATION_ZOOM), {
-        duration: 0.65,
-      });
+      map.flyTo(target, zoom, { duration: 0.65 });
       return;
     }
     const here = map.getCenter();
-    if (map.distance(here, [location.lat, location.lng]) < 10) return;
-    map.panTo([location.lat, location.lng], { animate: false });
-  }, [follow, location, map, token]);
+    if (map.distance(here, target) < 10) return;
+    map.panTo(target, { animate: false });
+  }, [follow, location, map, sheetKey, token]);
 
   return null;
 }

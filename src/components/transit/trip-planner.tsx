@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Flag, LocateFixed, MousePointer2, Share2 } from "lucide-react";
+import { ArrowRight, ArrowUpDown, Flag, Loader2, LocateFixed, MousePointer2, Share2 } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
 import {
@@ -9,6 +9,7 @@ import {
   metersUntilBoard,
   planTrips,
   searchStops,
+  walkSeconds,
   type PlanTimes,
   type TripPlace,
   type TripPlan,
@@ -187,6 +188,22 @@ export function TripPlanner({
               <button
                 type="button"
                 onClick={() => {
+                  const from = origin;
+                  const to = destination;
+                  onOrigin(to);
+                  onDestination(from);
+                  onPickTarget(null);
+                }}
+                className="inline-flex items-center gap-1 py-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground md:py-0"
+              >
+                <ArrowUpDown className="size-3" />
+                Invertir
+              </button>
+            )}
+            {(origin || destination) && (
+              <button
+                type="button"
+                onClick={() => {
                   onOrigin(null);
                   onDestination(null);
                   onPickTarget(null);
@@ -346,8 +363,8 @@ function PlanSummary({
         {plan.walkMeters > 0 ? ` · ${plan.walkMeters} m a pie` : ""}
         {arrival
           ? arrival.waitSeconds != null
-            ? ` · próxima ${formatWait(arrival.waitSeconds)} · ${formatClock(arrival.destSeconds)}`
-            : ` · ${formatClock(arrival.destSeconds)}`
+            ? ` · próxima ${formatWait(arrival.waitSeconds)} · llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}`
+            : ` · llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}`
           : ""}
       </span>
       <PlanNotice plan={plan} arrival={arrival} />
@@ -442,7 +459,9 @@ function PlanStep({
       </span>
       <span className="min-w-0 truncate text-muted-foreground">{name}</span>
       {walk >= 25 && (
-        <span className="shrink-0 text-[10px] text-muted-foreground/70">a {walk} m</span>
+        <span className="shrink-0 text-[10px] text-muted-foreground/70">
+          a {walk} m · {Math.max(1, Math.round(walkSeconds(walk) / 60))} min
+        </span>
       )}
     </span>
   );
@@ -458,8 +477,8 @@ function formatWait(seconds: number) {
   return `${minutes} min`;
 }
 
-function formatClock(fromNowSeconds: number) {
-  const at = new Date(Date.now() + fromNowSeconds * 1000);
+function formatClock(fromSeconds: number, computedAt: number) {
+  const at = new Date(computedAt + fromSeconds * 1000);
   return at.toLocaleTimeString("es-CL", {
     hour: "2-digit",
     minute: "2-digit",
@@ -655,7 +674,7 @@ function PlaceField({
   const searching = loading && !tooShort && !settled;
   const parsed = parseChileanAddress(query);
   const typedLabel = formatParsedAddress(parsed);
-  const stops = searchStops(query, 5).map((place) => ({
+  const stops = searchStops(query, 3).map((place) => ({
     ...place,
     kind: "stop" as const,
     hint: "Paradero",
@@ -700,7 +719,7 @@ function PlaceField({
     if (quickPlaces.some((item) => item.id === place.id)) continue;
     quickPlaces.push({ ...place, hint: "Reciente" });
   }
-  const visible = typed ? suggestions.slice(0, 8) : quickPlaces.slice(0, 6);
+  const visible = typed ? suggestions.slice(0, 10) : quickPlaces.slice(0, 6);
   const showList = open && (typed || quickPlaces.length > 0);
 
   const pick = (place: TripPlace) => {
@@ -752,13 +771,14 @@ function PlaceField({
             value={query}
             placeholder={placeholder}
             aria-label={label}
-            className="h-10 border-border/50 bg-muted/40 px-3 text-base shadow-none md:text-sm"
+            className="h-10 border-border/50 bg-muted/40 px-3 pr-9 text-base shadow-none md:text-sm"
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="search"
             onChange={(event) => {
               setQuery(event.target.value);
+              setLoading(event.target.value.trim().length >= 3);
               setAwaitingAddress(false);
               setOpen(true);
               if (selected) onSelect(null);
@@ -770,6 +790,13 @@ function PlaceField({
               pick(visible[0]);
             }}
           />
+          {searching && (
+            <Loader2
+              role="status"
+              aria-label="Buscando"
+              className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
+            />
+          )}
         </div>
         <button
           type="button"

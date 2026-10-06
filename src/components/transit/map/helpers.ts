@@ -42,6 +42,40 @@ export function readSheetInsets(container: HTMLElement): SheetInsets {
   return insets;
 }
 
+/**
+ * Pixel shift from the map's geometric centre to the centre of the uncovered
+ * area (above the sheet, right of the side panel). Add this to a projected
+ * lat/lng so flyTo/panTo land in that visible hole.
+ */
+export function visibleCenterShift(
+  size: { x: number; y: number },
+  insets: SheetInsets,
+  extraBottom = 0
+) {
+  const bottom = Math.min(Math.max(insets.bottom + extraBottom, 0), size.y * 0.72);
+  const left = Math.min(Math.max(insets.left, 0), size.x * 0.5);
+  return { x: left ? -left / 2 : 0, y: bottom / 2 };
+}
+
+export function latLngForVisibleView(
+  map: LeafletMap,
+  latlng: LatLngExpression,
+  zoom: number,
+  extraBottom = 0
+) {
+  const shift = visibleCenterShift(map.getSize(), readSheetInsets(map.getContainer()), extraBottom);
+  return map.unproject(map.project(latlng, zoom).add([shift.x, shift.y]), zoom);
+}
+
+export function visibleFitPadding(size: { x: number; y: number }, insets: SheetInsets) {
+  const shift = visibleCenterShift(size, insets);
+  const top = insets.bottom > 0 ? 56 : 40;
+  return {
+    paddingTopLeft: [40 - shift.x * 2, top] as [number, number],
+    paddingBottomRight: [40, 40 + shift.y * 2] as [number, number],
+  };
+}
+
 export function readableRouteColor(color: string, dark: boolean) {
   if (!dark) return color;
   const match = /^#?([0-9a-f]{6})$/i.exec(color.trim());
