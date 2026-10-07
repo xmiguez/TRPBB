@@ -85,20 +85,29 @@ export function RouteDetail({
   return (
     <div
       className={cn(
-        "flex min-h-0 flex-1 flex-col border-t border-border/40",
+        "flex min-h-0 flex-1 flex-col border-t border-border/70 bg-muted/20",
         className
       )}
     >
-      <div className="shrink-0 space-y-1.5 px-3 pt-2.5 pb-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <h2 className="flex min-w-0 items-center gap-1 text-[13px] font-semibold tracking-tight">
-            <span className="min-w-0 truncate">
-              {line.code}
-              <span className="font-normal text-muted-foreground">
-                {" "}
-                · {variant.destination}
-              </span>
-            </span>
+      <div className="shrink-0 space-y-2 px-3 pt-3 pb-2">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="shrink-0 rounded-md px-2 py-1 text-[13px] font-bold leading-none tracking-tight text-white shadow-sm"
+            style={{ backgroundColor: line.color }}
+          >
+            {line.code}
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[13px] font-semibold leading-tight tracking-tight">
+              {variant.destination}
+            </h2>
+            {line.mode !== "train" && line.operator && (
+              <p className="mt-0.5 truncate text-[10px] leading-tight text-muted-foreground/70">
+                {line.operator}
+              </p>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
             {(variant.schedule || statusText || headway) && (
               <LineInfo
                 schedule={variant.schedule}
@@ -107,48 +116,47 @@ export function RouteDetail({
                 headway={headway}
               />
             )}
-          </h2>
-          <div className="flex shrink-0 items-center gap-0.5">
-            {line.variants.length > 1 && (
-              <div className="flex gap-0.5">
-                {line.variants.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectVariant(item.id)}
-                    className={cn(
-                      "rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors max-md:px-3 max-md:py-1.5 max-md:text-xs",
-                      item.id === variant.id
-                        ? "bg-foreground text-background"
-                        : "text-muted-foreground hover:text-foreground"
-                    )}
-                  >
-                    {item.id.endsWith("-R") ? "Vuelta" : "Ida"}
-                  </button>
-                ))}
-              </div>
+            {reportsAvailable() && !reporting && (
+              <button
+                type="button"
+                onClick={() => setReporting(true)}
+                aria-label="Reportar un problema"
+                title="Reportar un problema"
+                className="rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground max-md:p-2"
+              >
+                <Flag className="size-3.5" />
+              </button>
             )}
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Cerrar recorrido"
-                className="rounded p-0.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground max-md:p-2"
+                className="rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground max-md:p-2"
               >
                 <X className="size-3.5" />
               </button>
             )}
           </div>
         </div>
-        {reportsAvailable() && !reporting && (
-          <button
-            type="button"
-            onClick={() => setReporting(true)}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground max-md:-my-1 max-md:py-2"
-          >
-            <Flag className="size-3" />
-            Reportar un problema
-          </button>
+        {line.variants.length > 1 && (
+          <div className="flex rounded-lg bg-muted/70 p-0.5">
+            {line.variants.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectVariant(item.id)}
+                className={cn(
+                  "flex-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors max-md:py-1.5 max-md:text-xs",
+                  item.id === variant.id
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {item.id.endsWith("-R") ? "Vuelta" : "Ida"}
+              </button>
+            ))}
+          </div>
         )}
         {reporting && (
           <ReportForm
@@ -167,47 +175,68 @@ export function RouteDetail({
         />
       </div>
 
-      <ol ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-2.5">
+      <ol ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
         {variant.landmarks.map((stop, index) => {
-          const endpoint =
-            index === 0 || index === variant.landmarks.length - 1;
+          const first = index === 0;
+          const last = index === variant.landmarks.length - 1;
+          const endpoint = first || last;
           const marks = focusPlate ? marksAtStop(byPlate, index, focusPlate) : [];
           const focused = marks[0]?.mark;
           const current = focused?.state === "arriving" || focused?.state === "next";
+          const passed = focused?.state === "passed";
           return (
             <li
               key={`${stop.id}-${index}`}
               data-stop={stop.id}
               className={cn(
-                "flex gap-2 py-1 text-[12px] leading-snug max-md:py-1.5 max-md:text-[13px]",
-                focused?.state === "passed"
+                "flex gap-2.5 text-[12px] leading-snug max-md:text-[13px]",
+                passed
                   ? "text-muted-foreground/70"
                   : current || endpoint
                     ? "text-foreground"
                     : "text-muted-foreground"
               )}
             >
-              {focused?.state === "passed" ? (
-                <Check
-                  className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                  aria-hidden="true"
-                />
-              ) : (
+              <span className="relative flex w-3.5 shrink-0 justify-center">
                 <span
                   className={cn(
-                    "mt-[7px] size-1 shrink-0 rounded-full bg-current",
-                    current ? "opacity-100" : "opacity-50"
+                    "absolute left-1/2 w-px -translate-x-1/2",
+                    passed ? "bg-emerald-600/50" : "bg-border",
+                    first ? "top-3 bottom-0" : last ? "top-0 h-3" : "inset-y-0"
                   )}
                 />
-              )}
-              <span className="min-w-0 flex-1">
+                {passed ? (
+                  <Check
+                    className="relative mt-1.5 size-3.5 rounded-full bg-background text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <span
+                    className={cn(
+                      "relative mt-[9px] rounded-full ring-2 ring-background",
+                      current
+                        ? "size-2.5 -translate-y-px bg-foreground"
+                        : endpoint
+                          ? "size-2 bg-foreground/80"
+                          : "size-1.5 bg-muted-foreground/50"
+                    )}
+                    style={endpoint || current ? { backgroundColor: line.color } : undefined}
+                  />
+                )}
+              </span>
+              <span
+                className={cn(
+                  "min-w-0 flex-1 py-1 max-md:py-1.5",
+                  (current || endpoint) && "font-medium"
+                )}
+              >
                 {stop.name}
-                {focused?.state === "passed" && <span className="sr-only">, ya pasó</span>}
+                {passed && <span className="sr-only">, ya pasó</span>}
               </span>
               {focused?.label && (
                 <span
                   className={cn(
-                    "shrink-0 text-[11px] tabular-nums",
+                    "shrink-0 py-1 text-[11px] tabular-nums max-md:py-1.5",
                     focused.state === "arriving"
                       ? "font-medium text-emerald-700 dark:text-emerald-400"
                       : focused.state === "next"
@@ -244,7 +273,7 @@ function LineInfo({
       <PopoverTrigger
         type="button"
         aria-label="Horario y estado de la línea"
-        className="inline-flex size-4 shrink-0 items-center justify-center rounded-full border border-border/70 text-[10px] font-semibold leading-none text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border/70 text-[10px] font-semibold leading-none text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground max-md:size-6"
       >
         i
       </PopoverTrigger>
@@ -305,8 +334,10 @@ function LiveBuses({
       {buses.map((bus) => {
         const following = focusPlate === bus.plate;
         const classes = cn(
-          "rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
-          following ? "bg-foreground text-background" : "bg-muted",
+          "rounded-md border px-1.5 py-0.5 text-[11px] font-medium tabular-nums",
+          following
+            ? "border-foreground bg-foreground text-background"
+            : "border-border/60 bg-muted/60",
           onFocusPlate && "transition-colors hover:bg-foreground/90 hover:text-background"
         );
         if (!onFocusPlate) {

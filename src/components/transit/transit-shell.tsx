@@ -18,6 +18,7 @@ import { RouteDetail } from "@/components/transit/route-detail";
 import { RouteList } from "@/components/transit/route-list";
 import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
+import { TripGuide, type GuidedTrip } from "@/components/transit/trip-guide";
 import { TripPlanner } from "@/components/transit/trip-planner";
 import { findStop, type MapStop } from "@/lib/map-stops";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
@@ -71,6 +72,7 @@ export function TransitShell() {
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
   const [nearbyOpen, setNearbyOpen] = useState(false);
   const [tripTimes, setTripTimes] = useState<PlanTimes | null>(null);
+  const [guided, setGuided] = useState<GuidedTrip | null>(null);
   const [stopRequest, setStopRequest] = useState<{ stop: MapStop; nonce: number } | null>(null);
   const { inset: keyboardInset, mapRef } = useMobileViewport();
   const urlSynced = useRef(false);
@@ -276,8 +278,9 @@ export function TransitShell() {
   }, [destination, mode, origin, trip, walkChips]);
 
   const peeking = isMobile && !sheetOpen;
+  const guideShown = guided !== null && mode === "plan";
   const peekContent =
-    !peeking || nearbyOpen
+    !peeking || nearbyOpen || guideShown
       ? null
       : mode === "plan"
         ? trip
@@ -303,7 +306,7 @@ export function TransitShell() {
             })
           : null;
   const sheetVars = {
-    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : mode === "plan" && trip ? SHEET_PEEK_TRIP_HEIGHT : SHEET_PEEK_HEIGHT,
+    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : mode === "plan" && trip && !guideShown ? SHEET_PEEK_TRIP_HEIGHT : SHEET_PEEK_HEIGHT,
     "--sheet-w": !isMobile && panelOpen ? SIDE_PANEL_WIDTH : "0px",
   } as CSSProperties;
   const sheetKey = isMobile ? (sheetOpen ? `sheet-open-${mode}` : "sheet-peek") : panelOpen ? "side-open" : "side-closed";
@@ -537,9 +540,18 @@ export function TransitShell() {
           </Button>
         </div>
 
+        {guideShown && guided && (
+          <TripGuide
+            guided={guided}
+            times={tripTimes}
+            compact={peeking}
+            onStop={() => setGuided(null)}
+            onExpand={() => setPanelOpen(true)}
+          />
+        )}
         {peekContent && <PeekSummary {...peekContent} onExpand={() => setPanelOpen(true)} />}
 
-        <div className={cn("contents", peekContent && "hidden")}>
+        <div className={cn("contents", (peekContent || guideShown) && "hidden")}>
         {mode === "plan" ? (
           <div
             className="min-h-0 flex-1"
@@ -564,6 +576,11 @@ export function TransitShell() {
               }}
               onSelect={handleTripSelect}
               onTimes={setTripTimes}
+              onStart={(plan, to) => {
+                setGuided({ plan, destination: to });
+                setTrip(plan);
+                setPanelOpen(false);
+              }}
             />
           </div>
         ) : (

@@ -5,8 +5,8 @@ const DEFAULT_SPEED = 7.6;
 const MAX_SPEED = 16;
 const STOP_SPEED = 1.5;
 const MAX_AGE_S = 62;
-const MAX_LEAD_M = 470;
-const EXTRA_LAG_S = 22;
+const MAX_LEAD_M = 400;
+const EXTRA_LAG_S = 14;
 const OFF_PATH_M = 180;
 
 // Used by the trip planner to estimate how far a bus has advanced since its last fix.

@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, ChevronRight, Flag, Loader2, LocateFixed, MousePointer2, Share2 } from "lucide-react";
+import { ArrowUpDown, ChevronRight, Flag, Loader2, LocateFixed, MousePointer2, Navigation, Share2 } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
 import {
@@ -45,6 +45,7 @@ type TripPlannerProps = {
   onSelect: (plan: TripPlan | null, focusMap?: boolean) => void;
   /** Live times of the selected plan, so a collapsed panel can keep showing them. */
   onTimes?: (times: PlanTimes | null) => void;
+  onStart?: (plan: TripPlan, destination: TripPlace) => void;
 };
 
 export function TripPlanner({
@@ -57,6 +58,7 @@ export function TripPlanner({
   onPickTarget,
   onSelect,
   onTimes,
+  onStart,
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -301,6 +303,23 @@ export function TripPlanner({
           </p>
         )}
       </div>
+      {onStart && destination && ranked.some((plan) => plan.id === selectedId) && (
+        <div className="shrink-0 border-t border-border/40 px-3 py-2">
+          <button
+            type="button"
+            onClick={() => {
+              const chosen = ranked.find((plan) => plan.id === selectedId);
+              if (!chosen) return;
+              track("trip_started");
+              onStart(chosen, destination);
+            }}
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-foreground text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+          >
+            <Navigation className="size-4" />
+            Comenzar viaje
+          </button>
+        </div>
+      )}
     </div>
   );
 }
