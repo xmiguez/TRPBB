@@ -13,7 +13,7 @@ import {
 import { operatorForLine } from "@/lib/operators";
 import { orderedStopsOfService } from "@/lib/map-stops";
 import { walkSeconds, type PlanTimes, type TripPlan } from "@/lib/plan-trip";
-import { nextStopOf, progressAtStops } from "@/lib/stop-eta";
+import { liveRideProgress, nextStopOf, progressAtStops } from "@/lib/stop-eta";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -115,7 +115,17 @@ function TripRecap({
   const last = plan.legs[plan.legs.length - 1];
   const now = useNow(bus ? 5_000 : 15_000);
 
+  const ride = plan.boarded ? liveRideProgress(plan, bus, now) : null;
   const next = useMemo(() => {
+    if (ride) {
+      return {
+        boarding: false,
+        name: ride.nextName,
+        label: ride.nextLabel,
+        remaining: ride.remaining,
+        atAlight: ride.atAlight,
+      };
+    }
     if (!bus || first.mode === "train") return null;
     const stops = orderedStopsOfService(first.serviceId).slice(
       first.boardIndex,
@@ -134,21 +144,25 @@ function TripRecap({
       boarding: stop.id === stops[0]?.id,
       name: stop.name,
       label: current.label,
+      remaining: null as number | null,
+      atAlight: false,
     };
-  }, [bus, first, now]);
+  }, [bus, first, now, ride]);
 
   const notice = planNotice(plan, times ?? undefined);
   const elapsed = times ? (now - times.computedAt) / 1000 : 0;
   const leave = times?.leaveInSeconds != null ? times.leaveInSeconds - elapsed : null;
   const liveNotice =
-    notice && leave != null && planServiceStatus(plan, times ?? undefined).state !== "closed"
-      ? {
-          ...notice,
-          text: leaveMessage(leave, first.mode === "train" ? "tren" : "micro"),
-          className:
-            leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400",
-        }
-      : notice;
+    plan.boarded
+      ? notice
+      : notice && leave != null && planServiceStatus(plan, times ?? undefined).state !== "closed"
+        ? {
+            ...notice,
+            text: leaveMessage(leave, first.mode === "train" ? "tren" : "micro"),
+            className:
+              leave < 60 ? "text-rose-700 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400",
+          }
+        : notice;
 
   const lineNames = [
     ...new Set(plan.legs.filter((leg) => leg.mode !== "train").map((leg) => operatorForLine(leg.code))),
@@ -158,21 +172,26 @@ function TripRecap({
   const isTrain = first.mode === "train";
   const details = [
     times ? `llegas ${formatClock(times.destSeconds, times.computedAt)}` : null,
-    times?.waitSeconds != null
+    times?.waitSeconds != null && !plan.boarded
       ? isTrain
         ? `tren sale ${formatClock(times.waitSeconds, times.computedAt)}`
         : `próxima en ${formatWait(times.waitSeconds - elapsed)}`
       : null,
-    plan.walkMeters > 0 ? `${plan.walkMeters} m a pie` : null,
+    ride
+      ? ride.atAlight
+        ? "bajas en la próxima"
+        : `${ride.stopCount} paradas`
+      : null,
+    plan.walkMeters > 0 && !plan.boarded ? `${plan.walkMeters} m a pie` : null,
   ].filter(Boolean);
 
-  const pace = next?.boarding === false ? null : walkPace(plan, leave);
+  const pace = plan.boarded || next?.boarding === false ? null : walkPace(plan, leave);
   const walkMin = Math.max(1, Math.round(walkSeconds(plan.boardWalk) / 60));
   const step = next
-    ? `${next.boarding ? "Sube en" : "Próxima parada:"} ${next.name}${next.label ? ` · ${next.label}` : ""}`
-    : pace
+    ? `${next.atAlight ? "Baja en" : next.boarding ? "Sube en" : "Próxima parada:"} ${next.name}${next.label ? ` · ${next.label}` : ""}`
+      : pace
       ? `Camina ${walkMin} min a ${first.boardName}`
-      : `Sube en ${first.boardName}`;
+      : `${plan.boarded ? "Sigue hacia" : "Sube en"} ${first.boardName}`;
 
   return (
     <span className="min-w-0 flex-1">

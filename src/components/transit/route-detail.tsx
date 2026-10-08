@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Flag, X } from "lucide-react";
+import { Check, Flag, Navigation, X } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import {
   Popover,
@@ -25,6 +25,7 @@ type RouteDetailProps = {
   liveStatus: LiveBusStatus;
   focusPlate?: string | null;
   onFocusPlate?: (plate: string | null) => void;
+  onPlanFrom?: (bus: LiveBus) => void;
   className?: string;
 };
 
@@ -37,6 +38,7 @@ export function RouteDetail({
   liveStatus,
   focusPlate = null,
   onFocusPlate,
+  onPlanFrom,
   className,
 }: RouteDetailProps) {
   const variant =
@@ -173,6 +175,19 @@ export function RouteDetail({
           focusPlate={focusPlate}
           onFocusPlate={onFocusPlate}
         />
+        {onPlanFrom && focusPlate && trackedBuses[0] && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onPlanFrom(trackedBuses[0]);
+            }}
+            className="inline-flex items-center gap-1.5 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground md:py-0"
+          >
+            <Navigation className="size-3.5" />
+            Planificar desde {line.mode === "train" ? "este tren" : "esta micro"}
+          </button>
+        )}
       </div>
 
       <ol ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">

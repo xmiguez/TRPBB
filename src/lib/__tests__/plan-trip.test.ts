@@ -14,6 +14,14 @@ function place(stop: { id: string; name: string; lat: number; lng: number }): Tr
   return { id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng };
 }
 
+describe("walkSeconds", () => {
+  it("does not pad a short walk to a stop into an extra minute", () => {
+    // 400 m crow-flies at a normal urban pace, with a small street wiggle — under 6 min.
+    expect(walkSeconds(400)).toBeLessThan(6 * 60);
+    expect(walkSeconds(400)).toBeGreaterThan(4 * 60);
+  });
+});
+
 describe("busEtaSeconds", () => {
   const now = Date.parse("2026-01-01T12:00:00Z");
 
@@ -129,6 +137,15 @@ describe("planTrips", () => {
     expect(close.destSeconds).toBeLessThanOrEqual(blind.destSeconds);
   });
 
+  it("still catches a bus that arrives while you walk at a normal pace", () => {
+    const plan = planTrips(from, to).find((item) => item.boardWalk >= 150)!;
+    const metersAway = Math.ceil((plan.boardWalk / 1.4) * 5.5);
+    const times = estimatePlanTimes(plan, { plate: "CATCH1", meters: metersAway });
+    expect(times.plate).toBe("CATCH1");
+    expect(times.reporting).toBe(true);
+    expect(times.leaveInSeconds).toBeGreaterThan(-30);
+  });
+
   it("skips buses you cannot reach in time and takes the next one", () => {
     const plan = planTrips(from, to).find((item) => item.boardWalk >= 150)!;
     const walk = walkSeconds(plan.boardWalk);
@@ -183,7 +200,7 @@ describe("planTrips", () => {
     });
 
     it("changes between the two train lines at Concepción", () => {
-      const plans = planTrips(at(l1[3], "a"), at(l2[8], "b"));
+      const plans = planTrips(at(l1[3], "a"), at(l2[8], "b"), monday7);
       const change = plans.find((plan) => kinds(plan) === "train>train");
       expect(change).toBeDefined();
       expect(change!.legs.map((leg) => leg.code)).toEqual(["L1", "L2"]);
@@ -191,26 +208,26 @@ describe("planTrips", () => {
     });
 
     it("combines a bus with the train, in both orders", () => {
-      const toTrain = planTrips(downtown, hualqui).map(kinds);
+      const toTrain = planTrips(downtown, hualqui, monday7).map(kinds);
       expect(toTrain).toContain("bus>train");
-      const fromTrain = planTrips(hualqui, penco).map(kinds);
+      const fromTrain = planTrips(hualqui, penco, monday7).map(kinds);
       expect(fromTrain).toContain("train>bus");
     });
 
     it("walks little between the bus stop and the station when changing", () => {
-      for (const plan of planTrips(downtown, hualqui).filter((item) => kinds(item) === "bus>train")) {
+      for (const plan of planTrips(downtown, hualqui, monday7).filter((item) => kinds(item) === "bus>train")) {
         const [bus, train] = plan.legs;
         expect(metersBetween(bus.alight, train.board)).toBeLessThanOrEqual(150 + 2);
       }
     });
 
     it("times mixed trips with the timetable while service runs", () => {
-      const busFirst = planTrips(downtown, hualqui).find((plan) => kinds(plan) === "bus>train")!;
+      const busFirst = planTrips(downtown, hualqui, monday7).find((plan) => kinds(plan) === "bus>train")!;
       const withBus = estimatePlanTimes(busFirst, reachable(busFirst), null, monday7);
       expect(withBus.reporting).toBe(true);
       expect(withBus.destSeconds).toBeGreaterThan(0);
 
-      const trainFirst = planTrips(hualqui, penco).find((plan) => kinds(plan) === "train>bus")!;
+      const trainFirst = planTrips(hualqui, penco, monday7).find((plan) => kinds(plan) === "train>bus")!;
       const later = [{ plate: "BUS002", meters: 30_000 }];
       const result = estimatePlanTimes(trainFirst, null, later, monday7);
       expect(result.reporting).toBe(true);
@@ -268,15 +285,52 @@ describe("planTrips", () => {
     });
 
     it("keeps the short walk when something runs close by", () => {
-      for (const plan of planTrips(downtown, hualqui)) expect(plan.boardWalk).toBeLessThanOrEqual(500);
+      for (const plan of planTrips(downtown, hualqui, monday7)) expect(plan.boardWalk).toBeLessThanOrEqual(500);
     });
 
     it("does not count a train leg as running when no train is left", () => {
-      const busFirst = planTrips(downtown, hualqui).find((plan) => kinds(plan) === "bus>train")!;
+      const busFirst = planTrips(downtown, hualqui, monday7).find((plan) => kinds(plan) === "bus>train")!;
       expect(estimatePlanTimes(busFirst, reachable(busFirst), null, monday2330).reporting).toBe(false);
-      const trainFirst = planTrips(hualqui, penco).find((plan) => kinds(plan) === "train>bus")!;
+      const trainFirst = planTrips(hualqui, penco, monday7).find((plan) => kinds(plan) === "train>bus")!;
       expect(estimatePlanTimes(trainFirst, null, [{ plate: "BUS002", meters: 30_000 }], monday2330).reporting).toBe(false);
     });
+  });
+
+  it("starts from a selected bus already on the line, without walking to board", () => {
+    const origin: TripPlace = {
+      id: "bus:TEST01",
+      label: "Micro TEST01",
+      lat: stops[2].lat,
+      lng: stops[2].lng,
+      kind: "bus",
+      serviceId: service.serviceId,
+      plate: "TEST01",
+    };
+    const riding = planTrips(origin, to).find((plan) => plan.legs[0].serviceId === service.serviceId);
+    expect(riding).toBeTruthy();
+    expect(riding!.boardWalk).toBe(0);
+    expect(riding!.boarded?.plate).toBe("TEST01");
+    const times = estimatePlanTimes(riding!, null);
+    expect(times.leaveInSeconds).toBeNull();
+    expect(times.waitSeconds).toBe(0);
+    expect(times.reporting).toBe(true);
+    expect(times.plate).toBe("TEST01");
+  });
+
+  it("still counts as aboard when the GPS is off the stop-to-stop chord", () => {
+    const origin: TripPlace = {
+      id: "bus:TEST02",
+      label: "Micro TEST02",
+      lat: stops[2].lat + 0.0025,
+      lng: stops[2].lng,
+      kind: "bus",
+      serviceId: service.serviceId,
+      plate: "TEST02",
+    };
+    const riding = planTrips(origin, to).find((plan) => plan.legs[0].serviceId === service.serviceId);
+    expect(riding?.boardWalk).toBe(0);
+    expect(riding?.boarded?.plate).toBe("TEST02");
+    expect(estimatePlanTimes(riding!, null).leaveInSeconds).toBeNull();
   });
 
   it("tells how long you can wait before leaving", () => {

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { placeFromVehicle } from "@/components/transit/map/helpers";
 import { estimatePlanTimes, planTrips, searchStops, type TripPlace } from "@/lib/plan-trip";
+import { metersBetween } from "@/lib/predict-bus";
+import { BUS_LINES } from "@/lib/routes";
+import { scheduledTrains } from "@/lib/scheduled-trains";
 
 const MONDAY_10AM = Date.parse("2026-10-05T10:00:00-03:00");
 
@@ -48,6 +52,31 @@ describe("planificador con Biotren", () => {
     );
     expect(combined).toBeTruthy();
     expect(combined!.alightWalk).toBeLessThan(600);
+  });
+
+  it("planifica desde un tren seleccionado sin caminar a la estación", () => {
+    const L1 = BUS_LINES.find((line) => line.id === "line-L1")!;
+    const trains = scheduledTrains(L1, MONDAY_10AM);
+    expect(trains.length).toBeGreaterThan(0);
+    const train = trains.find((item) => {
+      const variant = L1.variants.find((entry) => entry.id === `${item.code}-${item.direction}`);
+      const last = variant?.landmarks.at(-1);
+      return last != null && metersBetween(item, last.coordinates) > 400;
+    });
+    expect(train).toBeTruthy();
+    const variant = L1.variants.find((entry) => entry.id === `${train!.code}-${train!.direction}`)!;
+    const last = variant.landmarks.at(-1)!;
+    const riding = planTrips(placeFromVehicle(train!), {
+      id: `stop:${last.id}`,
+      label: last.name,
+      lat: last.coordinates.lat,
+      lng: last.coordinates.lng,
+    }, MONDAY_10AM).find((plan) => plan.legs[0].serviceId === variant.id);
+    expect(riding?.boardWalk).toBe(0);
+    expect(riding?.boarded?.plate).toBe(train!.plate);
+    const times = estimatePlanTimes(riding!, null, null, MONDAY_10AM);
+    expect(times.leaveInSeconds).toBeNull();
+    expect(times.reporting).toBe(true);
   });
 
   it("de madrugada espera el primer tren y de noche ya no quedan", () => {

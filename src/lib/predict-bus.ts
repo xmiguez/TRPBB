@@ -257,6 +257,22 @@ function glideOf(path: PathIndex, along: number, fixAlong: number, speed: number
   return { path, along, fixAlong, speed };
 }
 
+/**
+ * Where the bus sits on this route right now: GPS snapped to the path, then advanced
+ * by the same feed-lag lead as the map icon.
+ */
+export function projectedOnPath(path: PathIndex, bus: LiveBus, now = Date.now()) {
+  const fix = locateOnPath(path, bus);
+  if (bus.estimated) return fix;
+  const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
+  const speed = Math.max(DEFAULT_SPEED, 6);
+  const lead = Math.min(speed * age, MAX_LEAD_M);
+  if (lead < 8) return fix;
+  const along = Math.min(fix.along + lead, path.length);
+  const next = pointAlongPath(path, along);
+  return { along, dist: fix.dist, point: next.point, heading: next.heading };
+}
+
 export function predictBus(
   bus: LiveBus,
   path: PathIndex | null,

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { MAP_POINT_LABEL, placeFromLatLng, visibleCenterShift, visibleFitPadding } from "../../components/transit/map/helpers";
+import {
+  MAP_POINT_LABEL,
+  placeFromLatLng,
+  placeFromVehicle,
+  visibleCenterShift,
+  visibleFitPadding,
+} from "../../components/transit/map/helpers";
 import { MAP_STOPS } from "../map-stops";
 import { reverseLabel } from "../nominatim-label";
+import type { LiveBus } from "../types";
 
 describe("placeFromLatLng", () => {
   it("keeps the exact spot that was tapped, even right next to a stop", () => {
@@ -16,6 +23,43 @@ describe("placeFromLatLng", () => {
     const stop = MAP_STOPS[0];
     const place = placeFromLatLng(stop.lat, stop.lng, stop);
     expect(place).toMatchObject({ id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng });
+  });
+});
+
+describe("placeFromVehicle", () => {
+  const bus: LiveBus = {
+    plate: "ABCD12",
+    lat: -36.82,
+    lng: -73.04,
+    bearing: 90,
+    seenAt: "2026-10-07T12:00:00Z",
+    direction: "I",
+    code: "80",
+  };
+
+  it("uses a selected bus as a named origin on its service", () => {
+    expect(placeFromVehicle(bus)).toMatchObject({
+      id: "bus:ABCD12",
+      label: "Micro 80 · ABCD12",
+      kind: "bus",
+      serviceId: "80-I",
+      plate: "ABCD12",
+    });
+  });
+
+  it("labels a scheduled train by its departure", () => {
+    const train: LiveBus = {
+      ...bus,
+      plate: "L1-I-07:15",
+      code: "L1",
+      estimated: true,
+    };
+    expect(placeFromVehicle(train)).toMatchObject({
+      id: "train:L1-I-07:15",
+      label: "Tren L1 · 07:15",
+      kind: "train",
+      serviceId: "L1-I",
+    });
   });
 });
 

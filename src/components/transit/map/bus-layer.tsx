@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import type { Marker as LeafletMarker } from "leaflet";
+import { DomEvent, type Marker as LeafletMarker } from "leaflet";
 import { Marker, Popup, useMap } from "react-leaflet";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
 import { latLngForVisibleView, readableRouteColor } from "@/components/transit/map/helpers";
@@ -21,7 +21,9 @@ export function LiveBusLayer({
   color,
   dark,
   focusPlate,
+  picking,
   onOpen,
+  onPlanFrom,
 }: {
   buses: LiveBus[];
   line: BusLine | null;
@@ -30,7 +32,9 @@ export function LiveBusLayer({
   color: string;
   dark: boolean;
   focusPlate: string | null;
+  picking?: boolean;
   onOpen: (bus: LiveBus) => void;
+  onPlanFrom?: (bus: LiveBus) => void;
 }) {
   const map = useMap();
   const zoomingRef = useRef(false);
@@ -61,7 +65,9 @@ export function LiveBusLayer({
           lineCode={line?.code}
           lineOperator={line?.operator}
           following={focusPlate === bus.plate}
+          picking={picking}
           onOpen={onOpen}
+          onPlanFrom={onPlanFrom}
         />
       ))}
     </>
@@ -75,7 +81,9 @@ const LiveBusMarker = memo(function LiveBusMarker({
   lineCode,
   lineOperator,
   following,
+  picking,
   onOpen,
+  onPlanFrom,
 }: {
   bus: PredictedBus;
   fleetMode: boolean;
@@ -83,7 +91,9 @@ const LiveBusMarker = memo(function LiveBusMarker({
   lineCode?: string;
   lineOperator?: string;
   following: boolean;
+  picking?: boolean;
   onOpen: (bus: LiveBus) => void;
+  onPlanFrom?: (bus: LiveBus) => void;
 }) {
   const { plate, code, color: busColor, estimated } = bus;
   const markerRef = useRef<LeafletMarker>(null);
@@ -112,27 +122,54 @@ const LiveBusMarker = memo(function LiveBusMarker({
           : `Micro ${code ?? lineCode ?? ""} patente ${plate}`.replace("  ", " ")
       }
       title={plate}
+      eventHandlers={
+        picking
+          ? {
+              click: (event) => {
+                DomEvent.stop(event);
+                onOpen(bus);
+              },
+            }
+          : undefined
+      }
     >
-      <Popup>
-        <button type="button" className="block text-left" onClick={() => onOpen(bus)}>
-          <span className="text-sm font-medium">
-            {estimated
-              ? `Tren ${bus.code ?? lineCode} · salida ${plate.split("-").at(-1)}`
-              : `${bus.code ?? lineCode} · ${bus.plate}`}
-          </span>
-          {(bus.operator ?? lineOperator) && (
-            <span className="mt-0.5 block text-xs text-muted-foreground">
-              {bus.operator ?? lineOperator}
-            </span>
-          )}
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {bus.estimated ? "Posición estimada por horario, no GPS" : <SeenAgo seenAt={bus.seenAt} />}
-          </span>
-          <span className="mt-0.5 block text-xs text-muted-foreground">
-            {following ? `Siguiendo este ${estimated ? "tren" : "micro"}` : "Ver recorrido"}
-          </span>
-        </button>
-      </Popup>
+      {!picking && (
+        <Popup>
+          <div className="flex flex-col gap-1.5 text-left">
+            <button type="button" className="block text-left" onClick={() => onOpen(bus)}>
+              <span className="text-sm font-medium">
+                {estimated
+                  ? `Tren ${bus.code ?? lineCode} · salida ${plate.split("-").at(-1)}`
+                  : `${bus.code ?? lineCode} · ${bus.plate}`}
+              </span>
+              {(bus.operator ?? lineOperator) && (
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  {bus.operator ?? lineOperator}
+                </span>
+              )}
+              <span className="mt-1 block text-xs text-muted-foreground">
+                {bus.estimated ? "Posición estimada por horario, no GPS" : <SeenAgo seenAt={bus.seenAt} />}
+              </span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                {following ? `Siguiendo este ${estimated ? "tren" : "micro"}` : "Ver recorrido"}
+              </span>
+            </button>
+            {onPlanFrom && (
+              <button
+                type="button"
+                className="text-left text-xs font-medium text-foreground/80 underline underline-offset-2"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onPlanFrom(bus);
+                }}
+              >
+                Planificar desde {estimated ? "este tren" : "esta micro"}
+              </button>
+            )}
+          </div>
+        </Popup>
+      )}
     </Marker>
   );
 });

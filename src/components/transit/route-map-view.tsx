@@ -12,7 +12,7 @@ import { MapContainer, Marker, TileLayer } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { LiveBusLayer } from "@/components/transit/map/bus-layer";
 import { CARTO_DARK_MATTER, CARTO_POSITRON, CITY_CENTER } from "@/components/transit/map/constants";
-import { placeFromLatLng, readableRouteColor } from "@/components/transit/map/helpers";
+import { placeFromLatLng, placeFromVehicle, readableRouteColor } from "@/components/transit/map/helpers";
 import { useCoarsePointer, useDarkMap } from "@/components/transit/map/hooks";
 import { pinIcon } from "@/components/transit/map/icons";
 import {
@@ -56,11 +56,14 @@ type RouteMapViewProps = {
   onSelectLine?: (lineId: string, variantId: string, plate?: string) => void;
   onClearLine?: () => void;
   pickTarget?: "origin" | "destination" | null;
+  pickGuard?: number;
   onPickPlace?: (place: TripPlace) => void;
+  onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
   onHoldPlace?: (place: TripPlace) => void;
   holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
+  freezeView?: boolean;
   focusPlate?: string | null;
   /** The route query is failing: buses on screen are the last known positions. */
   liveOffline?: boolean;
@@ -81,11 +84,14 @@ export function RouteMapView({
   onSelectLine,
   onClearLine,
   pickTarget = null,
+  pickGuard = 0,
   onPickPlace,
+  onPlanFromVehicle,
   onCancelPick,
   onHoldPlace,
   holdHint = null,
   cameraToken = "city",
+  freezeView = false,
   focusPlate = null,
   liveOffline = false,
   stopRequest = null,
@@ -142,22 +148,56 @@ export function RouteMapView({
     if (followUser) setFollowUser(false);
   }
   const skipMapClear = useRef(false);
+  const ignorePickUntil = useRef(0);
   const mapRef = useRef<LeafletMap | null>(null);
   const coarsePointer = useCoarsePointer();
   const compact = useMediaQuery("(max-width: 767px)");
+  const suppressNextPick = useCallback(() => {
+    skipMapClear.current = true;
+    ignorePickUntil.current = Date.now() + 600;
+  }, []);
+  const pickIsBlocked = () => Date.now() < ignorePickUntil.current;
+
+  useEffect(() => {
+    if (!pickGuard) return;
+    suppressNextPick();
+  }, [pickGuard, suppressNextPick]);
 
   const openBusRoute = useCallback(
     (bus: LiveBus) => {
+      if (pickTarget && onPickPlace) {
+        suppressNextPick();
+        onPickPlace(
+          placeFromVehicle(bus, {
+            serviceId: variant?.id,
+            code: bus.code ?? line?.code,
+          })
+        );
+        return;
+      }
       const lineId = bus.lineId ?? line?.id;
       const variantId =
         bus.code && bus.direction ? `${bus.code}-${bus.direction}` : variant?.id;
       if (!lineId || !variantId) return;
       onSelectLine?.(lineId, variantId, bus.plate);
     },
-    [line?.id, onSelectLine, variant?.id]
+    [line?.id, onPickPlace, onSelectLine, pickTarget, suppressNextPick, variant?.id]
+  );
+  const planFromVehicle = useCallback(
+    (bus: LiveBus) => {
+      suppressNextPick();
+      onPlanFromVehicle?.(
+        placeFromVehicle(bus, {
+          serviceId: bus.code && bus.direction ? `${bus.code}-${bus.direction}` : variant?.id,
+          code: bus.code ?? line?.code,
+        })
+      );
+    },
+    [line?.code, onPlanFromVehicle, suppressNextPick, variant?.id]
   );
 
   const chooseStop = useCallback((stop: MapStop) => {
+    if (pickIsBlocked()) return;
     if (pickTarget && onPickPlace) {
       onPickPlace(placeFromLatLng(stop.lat, stop.lng, stop));
       return;
@@ -168,14 +208,14 @@ export function RouteMapView({
   }, [onPickPlace, onStopOpen, pickTarget]);
   const handleMapClick = useCallback(
     (event: LeafletMouseEvent) => {
+      if (pickIsBlocked() || skipMapClear.current) {
+        skipMapClear.current = false;
+        return;
+      }
       if (pickTarget && onPickPlace) {
         if (coarsePointer) return;
         const { lat, lng } = event.latlng;
         onPickPlace(placeFromLatLng(lat, lng));
-        return;
-      }
-      if (skipMapClear.current) {
-        skipMapClear.current = false;
         return;
       }
       setSelectedStop(null);
@@ -185,12 +225,13 @@ export function RouteMapView({
   );
   const handleHold = useCallback(
     (lat: number, lng: number) => {
-      if (!onHoldPlace) return;
+      if (!onHoldPlace || pickIsBlocked()) return;
       onHoldPlace(placeFromLatLng(lat, lng));
     },
     [onHoldPlace]
   );
   const confirmPickAtCenter = useCallback(() => {
+    if (pickIsBlocked()) return;
     const center = mapRef.current?.getCenter();
     if (!center || !onPickPlace) return;
     onPickPlace(placeFromLatLng(center.lat, center.lng));
@@ -314,7 +355,7 @@ export function RouteMapView({
         <MapFrame
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
-          skipFit={Boolean(focusPlate)}
+          skipFit={Boolean(focusPlate) || freezeView}
           paused={tracking && followUser}
           sheetKey={sheetKey}
         />
@@ -338,7 +379,9 @@ export function RouteMapView({
           color={color}
           dark={darkMap}
           focusPlate={focusPlate}
+          picking={Boolean(pickTarget)}
           onOpen={openBusRoute}
+          onPlanFrom={onPlanFromVehicle ? planFromVehicle : undefined}
         />
         {tripLines.length === 0 && positions.length > 1 && (
           <MemoRouteLine positions={positions} color={color} dark={darkMap} />
@@ -399,8 +442,8 @@ export function RouteMapView({
               </p>
               <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
                 {coarsePointer
-                  ? "Mueve el mapa para centrar el punto, o toca un paradero."
-                  : "Toca el mapa o un paradero."}
+                  ? "Mueve el mapa para centrar el punto, o toca un paradero, una micro o un tren."
+                  : "Toca el mapa, un paradero, una micro o un tren."}
               </p>
               <div className="mt-2.5 flex gap-2">
                 {coarsePointer && (

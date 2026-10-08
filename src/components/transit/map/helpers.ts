@@ -1,6 +1,7 @@
 import type { LatLngExpression, Map as LeafletMap } from "leaflet";
 import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
+import type { LiveBus } from "@/lib/types";
 
 export const MAP_POINT_LABEL = "Punto en el mapa";
 
@@ -22,6 +23,34 @@ export function placeFromLatLng(lat: number, lng: number, stop?: MapStop): TripP
     label: MAP_POINT_LABEL,
     lat,
     lng,
+  };
+}
+
+/** A selected bus or train becomes an origin (or destination) at its current position. */
+export function placeFromVehicle(
+  bus: LiveBus,
+  fallback?: { serviceId?: string; code?: string }
+): TripPlace {
+  const train = Boolean(bus.estimated);
+  const code = bus.code?.trim() || fallback?.code?.trim() || bus.lineId?.replace(/^line-/, "") || "";
+  const departure = train ? (bus.plate.split("-").at(-1) ?? "") : "";
+  const label = train
+    ? `Tren ${[code, departure].filter(Boolean).join(" · ")}`
+    : code
+      ? `Micro ${code} · ${bus.plate}`
+      : `Micro ${bus.plate}`;
+  const serviceId =
+    fallback?.serviceId ||
+    (code && bus.direction ? `${code}-${bus.direction}` : undefined);
+  return {
+    id: `${train ? "train" : "bus"}:${bus.plate}`,
+    label,
+    lat: bus.lat,
+    lng: bus.lng,
+    kind: train ? "train" : "bus",
+    hint: train ? "Tren" : "Micro",
+    serviceId,
+    plate: bus.plate,
   };
 }
 

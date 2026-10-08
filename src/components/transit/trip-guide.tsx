@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Navigation, Square } from "lucide-react";
 import { formatClock } from "@/components/transit/trip-planner";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
+import type { LiveBus } from "@/lib/types";
 import {
   advanceGuide,
   describeGuide,
   guideSteps,
   initialGuideState,
+  ridingProgress,
   type GuideFix,
   type GuideState,
   type Guidance,
@@ -25,14 +27,15 @@ const TONE: Record<Guidance["tone"], string> = {
   alert: "text-rose-700 dark:text-rose-400",
 };
 
-function useGuide({ plan, destination }: GuidedTrip) {
+function useGuide({ plan, destination }: GuidedTrip, vehicle: LiveBus | null) {
   const [progress, setProgress] = useState<GuideState>(() => initialGuideState(plan));
   const [fix, setFix] = useState<GuideFix | null>(null);
   const [denied, setDenied] = useState(false);
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
 
   useEffect(() => {
     if (!navigator.geolocation) return;
-    let current = initialGuideState(plan);
     const id = navigator.geolocation.watchPosition(
       (position) => {
         const next = {
@@ -41,9 +44,9 @@ function useGuide({ plan, destination }: GuidedTrip) {
           accuracy: position.coords.accuracy,
         };
         setFix(next);
-        const moved = advanceGuide(current, plan, destination, next);
-        if (moved !== current) {
-          current = moved;
+        const moved = advanceGuide(progressRef.current, plan, destination, next);
+        if (moved !== progressRef.current) {
+          progressRef.current = moved;
           setProgress(moved);
         }
       },
@@ -55,37 +58,59 @@ function useGuide({ plan, destination }: GuidedTrip) {
     return () => navigator.geolocation.clearWatch(id);
   }, [destination, plan]);
 
+  useEffect(() => {
+    if (!vehicle) return;
+    const fromVehicle: GuideFix = { lat: vehicle.lat, lng: vehicle.lng, accuracy: 20 };
+    setProgress((current) => {
+      const riding = current.phase === "riding";
+      const boardedRide = Boolean(plan.boarded) && current.phase !== "toDest" && current.phase !== "arrived";
+      if (!riding && !boardedRide) return current;
+      const moved = advanceGuide(current, plan, destination, fromVehicle);
+      progressRef.current = moved;
+      return moved;
+    });
+  }, [destination, plan, vehicle]);
+
   return { progress, fix, denied };
 }
 
 export function TripGuide({
   guided,
   times,
+  vehicle,
   compact,
   onStop,
   onExpand,
 }: {
   guided: GuidedTrip;
   times: PlanTimes | null;
+  vehicle: LiveBus | null;
   compact: boolean;
   onStop: () => void;
   onExpand: () => void;
 }) {
   const { plan, destination } = guided;
-  const { progress, fix, denied } = useGuide(guided);
+  const { progress, fix, denied } = useGuide(guided, vehicle);
   const now = useNow(5_000);
   const guidance = useMemo(
     () =>
-      denied
+      denied && !vehicle
         ? ({
             title: "Sin acceso a tu ubicación",
             detail: "Permite el GPS en el navegador para seguir el viaje",
             tone: "warn",
           } satisfies Guidance)
-        : describeGuide(progress, plan, destination, fix, times, now),
-    [denied, destination, fix, now, plan, progress, times]
+        : describeGuide(progress, plan, destination, fix, times, now, vehicle),
+    [denied, destination, fix, now, plan, progress, times, vehicle]
   );
-  const steps = useMemo(() => guideSteps(progress, plan, destination), [destination, plan, progress]);
+  const stops = useMemo(
+    () => ridingProgress(progress, plan, fix, vehicle, now),
+    [fix, now, plan, progress, vehicle]
+  );
+  const steps = useMemo(
+    () => guideSteps(progress, plan, destination, stops),
+    [destination, plan, progress, stops]
+  );
   const arrival = times ? formatClock(times.destSeconds, times.computedAt) : null;
 
   if (compact) {

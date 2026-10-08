@@ -35,11 +35,16 @@ type RouteMapProps = {
   onSelectLine?: (lineId: string, variantId: string, plate?: string) => void;
   onClearLine?: () => void;
   pickTarget?: "origin" | "destination" | null;
+  /** Bumped when a vehicle starts a plan, so the opening tap is not also used as the destination. */
+  pickGuard?: number;
   onPickPlace?: (place: TripPlace) => void;
+  onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
   onHoldPlace?: (place: TripPlace) => void;
   holdHint?: "origin" | "destination" | null;
   cameraToken?: string;
+  /** Keep the current view; used while a guided trip is in progress. */
+  freezeView?: boolean;
   focusPlate?: string | null;
   liveOffline?: boolean;
   stopRequest?: { stop: MapStop; nonce: number } | null;

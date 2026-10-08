@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { TripLeg, TripPlace, TripPlan } from "@/lib/plan-trip";
-import { advanceGuide, guideSteps, initialGuideState } from "@/lib/trip-guidance";
+import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
+import { planTrips, type TripLeg, type TripPlace, type TripPlan } from "@/lib/plan-trip";
+import type { LiveBus } from "@/lib/types";
+import { describeGuide, guideSteps, ridingProgress, advanceGuide, initialGuideState } from "@/lib/trip-guidance";
 
 const at = (meters: number) => ({ lat: -36.8 + meters / 110_540, lng: -73 });
 
@@ -60,5 +62,65 @@ describe("advanceGuide", () => {
     const state = { planId: "p", legIndex: 0, phase: "riding" as const };
     const statuses = guideSteps(state, plan, destination).map((step) => step.status);
     expect(statuses).toEqual(["done", "current", "pending"]);
+  });
+});
+
+const now = Date.parse("2026-01-01T12:00:00Z");
+const line = MAP_STOPS.find((stop) => stop.lines.length > 0)!.lines[0];
+const stops = stopsForService(line.serviceId);
+
+function busAt(stop: { lat: number; lng: number }, plate: string): LiveBus {
+  return {
+    plate,
+    lat: stop.lat,
+    lng: stop.lng,
+    bearing: 0,
+    direction: line.direction,
+    seenAt: new Date(now).toISOString(),
+  };
+}
+
+describe("live guide stops", () => {
+  const destIndex = Math.min(stops.length - 1, 14);
+  const origin: TripPlace = {
+    id: "bus:MOVE01",
+    label: "Micro MOVE01",
+    lat: stops[2].lat,
+    lng: stops[2].lng,
+    kind: "bus",
+    serviceId: line.serviceId,
+    plate: "MOVE01",
+  };
+  const dest: TripPlace = {
+    id: `stop:${stops[destIndex].id}`,
+    label: stops[destIndex].name,
+    lat: stops[destIndex].lat,
+    lng: stops[destIndex].lng,
+  };
+  const boarded = planTrips(origin, dest).find((item) => item.boarded)!;
+  const riding = { planId: boarded.id, legIndex: 0, phase: "riding" as const };
+
+  it("follows the live vehicle while riding even without phone GPS", () => {
+    expect(boarded).toBeTruthy();
+    const guidance = describeGuide(riding, boarded, dest, null, null, now, busAt(stops[2], "MOVE01"));
+    expect(guidance.title).toMatch(/Baja/);
+    expect(guidance.detail).not.toMatch(/Buscando/);
+    expect(guidance.detail).toMatch(/parada/);
+  });
+
+  it("ticks checklist stops as the bus advances", () => {
+    expect(boarded).toBeTruthy();
+    const earlyBus = busAt(stops[2], "MOVE01");
+    const laterBus = busAt(stops[Math.min(8, destIndex - 1)], "MOVE01");
+    const early = ridingProgress(riding, boarded, null, earlyBus, now);
+    const later = ridingProgress(riding, boarded, null, laterBus, now);
+    expect(early).toBeTruthy();
+    expect(later).toBeTruthy();
+    const earlySteps = guideSteps(riding, boarded, dest, early);
+    const laterSteps = guideSteps(riding, boarded, dest, later);
+    expect(earlySteps.some((step) => step.key.startsWith("stop-"))).toBe(true);
+    const earlyDone = earlySteps.filter((step) => step.status === "done").length;
+    const laterDone = laterSteps.filter((step) => step.status === "done").length;
+    expect(laterDone).toBeGreaterThan(earlyDone);
   });
 });

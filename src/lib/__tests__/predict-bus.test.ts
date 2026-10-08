@@ -6,6 +6,7 @@ import {
   metersBetween,
   pointAlongPath,
   predictBus,
+  projectedOnPath,
   type BusMotion,
 } from "@/lib/predict-bus";
 import type { LiveBus } from "@/lib/types";
@@ -101,5 +102,17 @@ describe("predictBus", () => {
   it("keeps a stopped bus where the GPS says it is", () => {
     const result = predictBus(bus(-73.09, 40, now), path, motion(0), now);
     expect(result.lng).toBeCloseTo(-73.09, 5);
+  });
+});
+
+describe("projectedOnPath", () => {
+  const now = Date.parse("2026-01-01T12:00:00Z");
+
+  it("advances a stale GPS the same way the map icon does", () => {
+    const fresh = projectedOnPath(path, bus(-73.09, 0, now), now);
+    const stale = projectedOnPath(path, bus(-73.09, 20, now), now);
+    expect(stale.along).toBeGreaterThan(fresh.along);
+    const predicted = predictBus(bus(-73.09, 20, now), path, undefined, now);
+    expect(stale.along).toBeCloseTo(predicted.glide!.along, 5);
   });
 });

@@ -15,7 +15,9 @@ import {
   type TripPlan,
 } from "@/lib/plan-trip";
 import { formatParsedAddress, parseChileanAddress } from "@/lib/geocode-address";
+import { liveRideProgress } from "@/lib/stop-eta";
 import type { LiveBus } from "@/lib/types";
+import { useNow } from "@/lib/use-now";
 import {
   recentPlacesStore,
   rememberPlace,
@@ -46,6 +48,7 @@ type TripPlannerProps = {
   /** Live times of the selected plan, so a collapsed panel can keep showing them. */
   onTimes?: (times: PlanTimes | null) => void;
   onStart?: (plan: TripPlan, destination: TripPlace) => void;
+  vehicles?: LiveBus[];
 };
 
 export function TripPlanner({
@@ -59,6 +62,7 @@ export function TripPlanner({
   onSelect,
   onTimes,
   onStart,
+  vehicles = [],
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -91,8 +95,14 @@ export function TripPlanner({
   );
   // Until the live feed answers nobody is "reporting" yet, so keep the list for later.
   const ranked = useMemo(() => {
-    const listed = showAll ? plans : arrivals.ready ? operating : [];
+    const boarded = plans.filter((plan) => plan.boarded);
+    const listed = showAll
+      ? plans
+      : arrivals.ready
+        ? [...boarded.filter((plan) => !operating.some((item) => item.id === plan.id)), ...operating]
+        : boarded;
     return [...listed].sort((left, right) => {
+      if (Boolean(left.boarded) !== Boolean(right.boarded)) return left.boarded ? -1 : 1;
       const leftClosed = planServiceStatus(left, timings[left.id]).state === "closed";
       const rightClosed = planServiceStatus(right, timings[right.id]).state === "closed";
       if (leftClosed !== rightClosed) return leftClosed ? 1 : -1;
@@ -289,7 +299,15 @@ export function TripPlanner({
                       : "hover:bg-muted/40"
                   )}
                 >
-                  <PlanSummary plan={plan} arrival={timings[plan.id]} />
+                  <PlanSummary
+                    plan={plan}
+                    arrival={timings[plan.id]}
+                    bus={
+                      plan.boarded
+                        ? (vehicles.find((item) => item.plate === plan.boarded?.plate) ?? null)
+                        : null
+                    }
+                  />
                 </button>
               </li>
             ))}
@@ -327,18 +345,26 @@ export function TripPlanner({
 function PlanSummary({
   plan,
   arrival,
+  bus = null,
 }: {
   plan: TripPlan;
   arrival?: PlanTimes;
+  bus?: LiveBus | null;
 }) {
   const [first, second] = plan.legs;
   const alight = second ?? first;
+  const now = useNow(plan.boarded && bus ? 5_000 : 60_000);
+  const live = plan.boarded ? liveRideProgress(plan, bus, now) : null;
   const notice = planNotice(plan, arrival);
-  const stops = plan.legs.reduce((total, leg) => total + leg.stopCount, 0);
+  const stops = live
+    ? live.atAlight
+      ? "bajas en la próxima"
+      : `${live.stopCount} paradas`
+    : `${plan.legs.reduce((total, leg) => total + leg.stopCount, 0)} paradas`;
   const details = [
     arrival ? `llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
-    arrival?.waitSeconds != null ? `próxima en ${formatWait(arrival.waitSeconds)}` : null,
-    `${stops} paradas`,
+    arrival?.waitSeconds != null && !plan.boarded ? `próxima en ${formatWait(arrival.waitSeconds)}` : null,
+    stops,
     plan.walkMeters > 0 ? `${plan.walkMeters} m a pie` : null,
   ].filter(Boolean);
 
@@ -364,13 +390,15 @@ function PlanSummary({
         {details.join(" · ")}
       </span>
       <span className="mt-2 block">
-        <PlanStep
-          color={first.color}
-          label="Sube"
-          name={first.boardName}
-          walk={plan.boardWalk}
-          first
-        />
+        {!(plan.boarded && live?.atAlight) && (
+          <PlanStep
+            color={first.color}
+            label={plan.boarded ? "Sigue" : "Sube"}
+            name={live?.nextName ?? first.boardName}
+            walk={plan.boarded ? 0 : plan.boardWalk}
+            first
+          />
+        )}
         {second && (
           <PlanStep
             color="#b45309"
@@ -388,6 +416,7 @@ function PlanSummary({
           label="Baja"
           name={alight.alightName}
           walk={plan.alightWalk}
+          first={Boolean(plan.boarded && live?.atAlight)}
           last
         />
       </span>
@@ -434,6 +463,9 @@ export function planNotice(
   const warn = "text-amber-700 dark:text-amber-400";
 
   if (status.state === "closed") return { text: describeStatus(status) ?? "", className: warn };
+  if (plan.boarded) {
+    return { text: "A bordo", className: "text-emerald-700 dark:text-emerald-400" };
+  }
   const vehicle = plan.legs[0].mode === "train" ? "tren" : "micro";
   if (leave != null) {
     return {
@@ -620,9 +652,26 @@ function useApproachingBuses(plans: TripPlan[]) {
         const first = plan.legs[0];
         const second = plan.legs[1];
         if (!first) continue;
+        const fleet = buses.get(first.serviceId) ?? [];
+        const vehicle =
+          plan.boarded && first.mode !== "train"
+            ? (fleet.find((item) => item.plate === plan.boarded?.plate) ?? null)
+            : null;
+        const live = vehicle ? liveRideProgress(plan, vehicle, now) : null;
+        const timed =
+          plan.boarded && live
+            ? {
+                ...plan,
+                boarded: {
+                  ...plan.boarded,
+                  approachMeters: live.remainingMeters,
+                  remainingMeters: live.remainingMeters,
+                },
+              }
+            : plan;
         next[plan.id] = estimatePlanTimes(
-          plan,
-          approachingBuses(buses.get(first.serviceId) ?? [], first.serviceId, first.boardIndex),
+          timed,
+          approachingBuses(fleet, first.serviceId, first.boardIndex),
           second
             ? approachingBuses(buses.get(second.serviceId) ?? [], second.serviceId, second.boardIndex)
             : null,

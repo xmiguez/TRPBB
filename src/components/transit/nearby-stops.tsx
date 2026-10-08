@@ -5,9 +5,8 @@ import { Footprints, LocateFixed, X } from "lucide-react";
 import { acquireFix } from "@/lib/geolocation";
 import { track } from "@/lib/track";
 import { nearbyStops, type MapStop, type NearbyStop } from "@/lib/map-stops";
+import { walkSeconds } from "@/lib/plan-trip";
 import { cn } from "@/lib/utils";
-
-const WALK_METERS_PER_MIN = 80;
 const SHOWN_LINES = 6;
 
 type NearbyState =
@@ -101,7 +100,7 @@ export function NearbyStops({
                     <span className="block truncate text-[13px] font-medium">{stop.name}</span>
                     <span className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-foreground">
                       <Footprints className="size-3" />
-                      {meters} m · {Math.max(1, Math.round(meters / WALK_METERS_PER_MIN))} min a pie
+                      {meters} m · {Math.max(1, Math.round(walkSeconds(meters) / 60))} min a pie
                     </span>
                     <span className="mt-1 flex flex-wrap gap-1">
                       {codes.slice(0, SHOWN_LINES).map((code) => {

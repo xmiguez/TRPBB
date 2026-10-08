@@ -81,9 +81,12 @@ export type TripPlace = {
   label: string;
   lat: number;
   lng: number;
-  kind?: "address" | "street" | "place" | "stop";
+  kind?: "address" | "street" | "place" | "stop" | "bus" | "train";
   hint?: string;
   precision?: "exact" | "interpolated" | "approx";
+  /** Service the traveler is already on, when `kind` is a vehicle. */
+  serviceId?: string;
+  plate?: string;
 };
 
 export type TripLeg = {
@@ -112,6 +115,8 @@ export type TripPlan = {
   alightWalk: number;
   /** Walk between the stop where the first line drops you and the one where the second picks you up. */
   transferWalk?: number;
+  /** Already riding the first vehicle; remaining metres to its next stop. */
+  boarded?: { plate: string; approachMeters: number; remainingMeters?: number };
 };
 
 export type ApproachingBus = {
@@ -184,17 +189,17 @@ function normalize(value: string) {
 
 const BUS_MPS = 5.5;
 /**
- * Walking distances in the plan are straight lines between points, while people follow
- * streets: about 20% longer in a city grid. Folding that into the speed keeps every
- * walking time realistic without changing the distances shown.
+ * Walking distances in the plan are straight lines. Streets add a little, but a short hop
+ * to a stop is not a city-grid commute, and someone catching a bus walks at a normal urban
+ * pace (~5 km/h), not a stroll. Padding both used to skip vehicles that were still catchable.
  */
-const WALK_DETOUR = 1.2;
-const WALK_MPS = 1.3 / WALK_DETOUR;
+const WALK_DETOUR = 1.1;
+const WALK_MPS = 1.4 / WALK_DETOUR;
 /**
- * Be on the platform this long before the published departure. The train is already standing
- * at the station for at least a minute before it leaves, so this only covers the way in.
+ * Be at the platform this long before the published departure. The train already dwells about
+ * a minute, so this is only the last steps onto the platform — not an extra safety minute.
  */
-const TRAIN_BOARD_BUFFER_S = 45;
+export const TRAIN_BOARD_BUFFER_S = 20;
 /** From the train stopping to being out of the station and walking. */
 const TRAIN_EXIT_S = 60;
 
@@ -259,9 +264,11 @@ function isExactStop(place: TripPlace, stopIndex: number) {
  * lists the stops around it, so lines that merely pass nearby show up as alternatives
  * instead of only the lines that serve that exact stop.
  */
-function nearby(service: PlannerService, place: TripPlace, walk = WALK_METERS) {
+type BoardHit = { seq: number; meters: number; aboard?: boolean; approach?: number };
+
+function nearby(service: PlannerService, place: TripPlace, walk = WALK_METERS): BoardHit[] {
   const radius = place.id.startsWith("stop:") ? Math.max(NEAR_STOP_METERS, walk - 100) : walk;
-  const hits: { seq: number; meters: number }[] = [];
+  const hits: BoardHit[] = [];
   service.stops.forEach((stopIndex, seq) => {
     if (isExactStop(place, stopIndex)) {
       hits.push({ seq, meters: 0 });
@@ -271,6 +278,68 @@ function nearby(service: PlannerService, place: TripPlace, walk = WALK_METERS) {
     if (distance <= radius) hits.push({ seq, meters: distance });
   });
   return hits;
+}
+
+function isVehiclePlace(place: TripPlace) {
+  return place.kind === "bus" || place.kind === "train";
+}
+
+function sameVehicleService(service: PlannerService, place: TripPlace) {
+  if (!isVehiclePlace(place)) return false;
+  if (place.serviceId && place.serviceId === service.id) return true;
+  return Boolean(place.serviceId && place.serviceId === `${service.code}-${service.direction}`);
+}
+
+/**
+ * Next stop of the service the traveler is already on. GPS often sits on the road,
+ * tens of metres off the stop-to-stop chord, so a tight on-route check would miss
+ * the vehicle and the plan would look like a walk-and-wait.
+ */
+function vehicleBoard(service: PlannerService, place: TripPlace): BoardHit | null {
+  const last = service.stops.length - 1;
+  if (last < 1) return null;
+
+  const path = pathIndexForService(service.id);
+  if (path) {
+    const located = locateOnPath(path, place);
+    if (located.dist <= 400) {
+      let minAlong = 0;
+      for (let seq = 0; seq < last; seq += 1) {
+        const atStop = locateOnPath(path, stopCoords(service.stops[seq]), Math.max(0, minAlong - 80));
+        minAlong = Math.max(minAlong, atStop.along);
+        if (atStop.along - located.along < -PASSED_METERS) continue;
+        return { seq, meters: 0, aboard: true, approach: Math.max(0, atStop.along - located.along) };
+      }
+      return null;
+    }
+  }
+
+  for (let seq = 0; seq <= last; seq += 1) {
+    const remaining = metersUntilBoard(service.id, seq, place);
+    if (remaining == null) continue;
+    return { seq, meters: 0, aboard: true, approach: remaining };
+  }
+
+  let nearest: { seq: number; meters: number } | null = null;
+  for (let seq = 0; seq < last; seq += 1) {
+    const distance = meters(place, stopCoords(service.stops[seq]));
+    if (!nearest || distance < nearest.meters) nearest = { seq, meters: distance };
+  }
+  return nearest ? { seq: nearest.seq, meters: 0, aboard: true, approach: nearest.meters } : null;
+}
+
+/** Next stop of the service the traveler is already on, with no walk to board. */
+function boardsOf(service: PlannerService, place: TripPlace, walk = WALK_METERS): BoardHit[] {
+  if (sameVehicleService(service, place)) {
+    const aboard = vehicleBoard(service, place);
+    if (aboard) return [aboard];
+  }
+  return nearby(service, place, walk);
+}
+
+function boardedOf(place: TripPlace, hit: BoardHit | { aboard?: boolean; approach?: number }) {
+  if (!hit.aboard || !place.plate) return undefined;
+  return { plate: place.plate, approachMeters: Math.round(hit.approach ?? 0) };
 }
 
 function buildLeg(
@@ -405,6 +474,7 @@ export function estimatePlanTimes(
   const walkToBoard = plan.boardWalk / WALK_MPS;
   const walkFromAlight = plan.alightWalk / WALK_MPS;
   const clock = santiagoSeconds(now);
+  const next = plan.legs[1];
   const trainRide = (leg: TripLeg, readyIn: number) => {
     const ride = nextTrainRide(
       leg.serviceId,
@@ -417,7 +487,6 @@ export function estimatePlanTimes(
       ? { departIn: ride.departSec - clock, arriveIn: ride.arriveSec - clock, label: ride.label }
       : null;
   };
-  const next = plan.legs[1];
   /**
    * Boarding the second bus of a transfer. Buses on the road now can only vouch for a
    * connection a short time ahead; further out, a line that is in service at that hour
@@ -433,6 +502,43 @@ export function estimatePlanTimes(
     if (open && elapsed > LIVE_HORIZON_S) return { caught: true, wait: DEFAULT_HEADWAY_S / 2 };
     return { caught: false, wait: TRANSFER_BUFFER_S };
   };
+
+  if (plan.boarded) {
+    const firstLeg = plan.legs[0];
+    const speed = approachSpeed(speeds[firstLeg.serviceId], BUS_MPS);
+    const remaining = plan.boarded.remainingMeters;
+    const approach =
+      firstLeg.mode === "train"
+        ? plan.boarded.approachMeters / TRAIN_FALLBACK_MPS
+        : busEtaSeconds(plan.boarded.approachMeters, undefined, now, speed);
+    let elapsed =
+      remaining != null
+        ? remaining / (firstLeg.mode === "train" ? TRAIN_FALLBACK_MPS : speed)
+        : approach + rideSeconds(firstLeg, speeds[firstLeg.serviceId]);
+    let caught = true;
+    if (next) {
+      elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
+      if (next.mode === "train") {
+        const nextRide = trainRide(next, elapsed + TRAIN_BOARD_BUFFER_S);
+        caught = nextRide != null;
+        elapsed = nextRide
+          ? nextRide.arriveIn + TRAIN_EXIT_S
+          : elapsed + TRANSFER_BUFFER_S + rideSeconds(next);
+      } else {
+        const connection = connectBus(next, elapsed);
+        caught = connection.caught;
+        elapsed += connection.wait + rideSeconds(next, speeds[next.serviceId]);
+      }
+    }
+    return {
+      plate: plan.boarded.plate,
+      waitSeconds: 0,
+      leaveInSeconds: null,
+      destSeconds: elapsed + walkFromAlight,
+      reporting: caught,
+      computedAt: now,
+    };
+  }
 
   if (plan.legs[0].mode === "train") {
     const leg = plan.legs[0];
@@ -629,7 +735,7 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
   const directs: { score: number; plan: TripPlan }[] = [];
 
   index.services.forEach((service) => {
-    const boards = nearby(service, from, reach);
+    const boards = boardsOf(service, from, reach);
     const alights = nearby(service, to, reach);
     const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
     let best: {
@@ -639,6 +745,8 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
       alight: number;
       boardWalk: number;
       alightWalk: number;
+      aboard?: boolean;
+      approach?: number;
     } | null = null;
 
     for (const board of boards) {
@@ -648,17 +756,29 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
         const alightWalk = Math.round(alight.meters);
         const walk = boardWalk + alightWalk;
         const train = service.mode === "train";
+        const aboard = Boolean(board.aboard);
         const score = tripScore(
           boardWalk,
           alightWalk,
           rideEstimate(service, board.seq, alight.seq),
-          train ? 0 : rideEstimate(service, earliestBoard, board.seq),
-          train
-            ? trainBoardWait(service, board.seq, alight.seq, boardWalk, now)
-            : DEFAULT_HEADWAY_S
+          aboard || train ? 0 : rideEstimate(service, earliestBoard, board.seq),
+          aboard
+            ? 0
+            : train
+              ? trainBoardWait(service, board.seq, alight.seq, boardWalk, now)
+              : DEFAULT_HEADWAY_S
         );
         if (!best || score < best.score) {
-          best = { score, walk, board: board.seq, alight: alight.seq, boardWalk, alightWalk };
+          best = {
+            score,
+            walk,
+            board: board.seq,
+            alight: alight.seq,
+            boardWalk,
+            alightWalk,
+            aboard,
+            approach: board.approach,
+          };
         }
       }
     }
@@ -673,6 +793,7 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
         walkMeters: best.walk,
         boardWalk: best.boardWalk,
         alightWalk: best.alightWalk,
+        boarded: boardedOf(from, best),
       },
     });
   });
@@ -712,12 +833,14 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
     boardWalk: number;
     changeWalk: number;
     alightWalk: number;
+    aboard?: boolean;
+    approach?: number;
   };
   const bestTransfers = new Map<string, TransferCandidate>();
 
   index.services.forEach((service, serviceIndex) => {
     if (directCodes.has(service.code) && !longFinalWalk.has(service.code)) return;
-    const boards = nearby(service, from, reach)
+    const boards = boardsOf(service, from, reach)
       .sort((a, b) => a.meters - b.meters)
       .slice(0, MAX_TRANSFER_BOARDS);
     const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
@@ -753,9 +876,12 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
             const alightWalk = Math.round(alight.meters);
             const changeWalk = Math.round(changeMeters);
             const trainFirst = service.mode === "train";
-            const firstWait = trainFirst
-              ? trainBoardWait(service, board.seq, seq, boardWalk, now)
-              : DEFAULT_HEADWAY_S;
+            const aboard = Boolean(board.aboard);
+            const firstWait = aboard
+              ? 0
+              : trainFirst
+                ? trainBoardWait(service, board.seq, seq, boardWalk, now)
+                : DEFAULT_HEADWAY_S;
             const score =
               tripScore(
                 boardWalk,
@@ -764,7 +890,7 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
                   rideEstimate(next, visit.seq, alight.seq) +
                   TRANSFER_BUFFER_S +
                   changeWalk / WALK_MPS,
-                trainFirst ? 0 : rideEstimate(service, earliestBoard, board.seq),
+                aboard || trainFirst ? 0 : rideEstimate(service, earliestBoard, board.seq),
                 firstWait
               ) +
               changeWalk * TIE_SECONDS_PER_METER;
@@ -775,9 +901,11 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
             // below the ones that still run, instead of filling the short list of options.
             const boardsIn = Math.max(
               boardWalk / WALK_MPS,
-              trainFirst
-                ? firstWait
-                : DEFAULT_HEADWAY_S + rideEstimate(service, earliestBoard, board.seq)
+              aboard
+                ? 0
+                : trainFirst
+                  ? firstWait
+                  : DEFAULT_HEADWAY_S + rideEstimate(service, earliestBoard, board.seq)
             );
             const changeIn = boardsIn + rideEstimate(service, board.seq, seq) + changeWalk / WALK_MPS;
             const penalty =
@@ -796,6 +924,8 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
               boardWalk,
               changeWalk,
               alightWalk,
+              aboard,
+              approach: board.approach,
             });
           }
         }
@@ -818,6 +948,7 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
           boardWalk: item.boardWalk,
           alightWalk: item.alightWalk,
           transferWalk: item.changeWalk,
+          boarded: boardedOf(from, item),
         } satisfies TripPlan,
       };
     });

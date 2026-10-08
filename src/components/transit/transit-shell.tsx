@@ -20,10 +20,14 @@ import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripGuide, type GuidedTrip } from "@/components/transit/trip-guide";
 import { TripPlanner } from "@/components/transit/trip-planner";
+import { placeFromVehicle } from "@/components/transit/map/helpers";
 import { findStop, type MapStop } from "@/lib/map-stops";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
-import { metersBetween } from "@/lib/predict-bus";
+import type { LiveBus } from "@/lib/types";
+import { metersBetween, slicePathBetween } from "@/lib/predict-bus";
 import { BUS_LINES, hasLiveFeed, searchLines } from "@/lib/routes";
+import { pathIndexForService } from "@/lib/service-paths";
+import { liveRideProgress } from "@/lib/stop-eta";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
 import { readTripFromSearch, tripUrl } from "@/lib/trip-url";
 import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
@@ -65,6 +69,7 @@ export function TransitShell() {
   const [origin, setOrigin] = useState<TripPlace | null>(null);
   const [destination, setDestination] = useState<TripPlace | null>(null);
   const [pickTarget, setPickTarget] = useState<"origin" | "destination" | null>(null);
+  const [pickGuard, setPickGuard] = useState(0);
   useReverseLabel(origin, setOrigin);
   useReverseLabel(destination, setDestination);
   const [, startTransition] = useTransition();
@@ -116,7 +121,11 @@ export function TransitShell() {
     if (next !== current) window.history.replaceState(null, "", next);
   }, [destination, mode, origin]);
 
+  const guidedRef = useRef(guided);
+  guidedRef.current = guided;
+
   const handleTripSelect = useCallback((plan: TripPlan | null, focusMap?: boolean) => {
+    if (guidedRef.current) return;
     setTrip(plan);
     if (focusMap) setCameraNonce((nonce) => nonce + 1);
   }, []);
@@ -149,7 +158,9 @@ export function TransitShell() {
     selectedLine?.variants.find((variant) => variant.id === resolvedVariantId) ??
     null;
 
-  const tripLive = mode === "plan" ? trip?.legs[0] : null;
+  const activeTrip = guided?.plan ?? trip;
+  const activeDestination = guided?.destination ?? destination;
+  const tripLive = guided || mode === "plan" ? activeTrip?.legs[0] : null;
   const mapLine =
     tripLive
       ? (lines.find((line) => line.id === tripLive.lineId) ?? selectedLine)
@@ -183,26 +194,44 @@ export function TransitShell() {
     : liveBuses;
   const variantBuses = liveBuses.filter((bus) => bus.direction === liveDirection);
   const walkSegments = useMemo(() => {
-    if (mode !== "plan" || !trip) return [];
-    const first = trip.legs[0];
-    const last = trip.legs[trip.legs.length - 1];
+    if (!activeTrip || (!guided && mode !== "plan")) return [];
+    const first = activeTrip.legs[0];
+    const last = activeTrip.legs[activeTrip.legs.length - 1];
     const hops: WalkSegment[] = [];
-    if (origin) hops.push({ from: origin, to: first.board });
-    if (trip.legs.length > 1) hops.push({ from: first.alight, to: trip.legs[1].board });
-    if (destination) hops.push({ from: last.alight, to: destination });
+    if (origin && !activeTrip.boarded) hops.push({ from: origin, to: first.board });
+    if (activeTrip.legs.length > 1) hops.push({ from: first.alight, to: activeTrip.legs[1].board });
+    if (activeDestination) hops.push({ from: last.alight, to: activeDestination });
     return hops.filter((hop) => {
       const distance = metersBetween(hop.from, hop.to);
       return distance >= MIN_WALK_METERS && distance <= MAX_WALK_METERS;
     });
-  }, [destination, mode, origin, trip]);
+  }, [activeDestination, activeTrip, guided, mode, origin]);
   const walkRoutes = useWalkRoutes(walkSegments);
+  const guidePlate = activeTrip?.boarded?.plate ?? tripTimes?.plate ?? null;
+  const trackedPlate = activeTrip?.boarded?.plate ?? (guided ? tripTimes?.plate : null) ?? null;
+  const trackedVehicle = trackedPlate
+    ? (liveBuses.find((item) => item.plate === trackedPlate) ?? null)
+    : null;
+  const guideVehicle = guidePlate
+    ? (liveBuses.find((item) => item.plate === guidePlate) ?? null)
+    : null;
+  const rideLive = activeTrip ? liveRideProgress(activeTrip, trackedVehicle) : null;
   const tripPaths = useMemo(() => {
-    if (mode !== "plan" || !trip) return [];
+    if (!activeTrip || (!guided && mode !== "plan")) return [];
     return [
-      ...trip.legs.map((leg) => ({ color: leg.color, points: leg.path })),
+      ...activeTrip.legs.map((leg, index) => {
+        if (index === 0 && trackedVehicle && rideLive && !rideLive.atAlight) {
+          const shape = pathIndexForService(leg.serviceId);
+          const points = shape
+            ? slicePathBetween(shape, rideLive.here, leg.alight)
+            : leg.path;
+          return { color: leg.color, points };
+        }
+        return { color: leg.color, points: leg.path };
+      }),
       ...walkRoutes.map((route) => ({ color: WALK_COLOR, points: route.points, walk: true })),
     ];
-  }, [mode, trip, walkRoutes]);
+  }, [activeTrip, guided, mode, rideLive, trackedVehicle, walkRoutes]);
   const walkChips = useMemo(
     () =>
       walkRoutes
@@ -216,27 +245,31 @@ export function TransitShell() {
     [walkRoutes]
   );
   const tripPins = useMemo(() => {
-    if (mode !== "plan") return [];
+    if (!guided && mode !== "plan") return [];
     const pins: { lat: number; lng: number; label: string; color: string; mark: "letter" | "chip" }[] = [];
     const close = (left?: { lat: number; lng: number } | null, right?: { lat: number; lng: number } | null) =>
       Boolean(left && right && metersBetween(left, right) < 70);
 
-    if (trip) {
-      const first = trip.legs[0];
-      const last = trip.legs[trip.legs.length - 1];
-      const originAtStop = close(origin, first.board);
-      const destAtStop = close(destination, last.alight);
+    if (activeTrip) {
+      const first = activeTrip.legs[0];
+      const last = activeTrip.legs[activeTrip.legs.length - 1];
+      const here = rideLive?.here ?? trackedVehicle ?? origin;
+      const nextStop = rideLive?.next ?? first.board;
+      const originAtStop = close(here, nextStop);
+      const destAtStop = close(activeDestination, last.alight);
 
-      if (origin && !originAtStop) {
-        pins.push({ lat: origin.lat, lng: origin.lng, label: "A", color: "#0f766e", mark: "letter" });
+      if (here && !originAtStop) {
+        pins.push({ lat: here.lat, lng: here.lng, label: "A", color: "#0f766e", mark: "letter" });
       }
-      pins.push({
-        ...first.board,
-        label: originAtStop ? "A · Sube" : "Sube",
-        color: first.color,
-        mark: "chip",
-      });
-      if (trip.legs.length > 1) {
+      if (!(activeTrip.boarded && rideLive?.atAlight)) {
+        pins.push({
+          ...nextStop,
+          label: originAtStop ? (activeTrip.boarded ? "A · Siguiente" : "A · Sube") : activeTrip.boarded ? "Siguiente" : "Sube",
+          color: first.color,
+          mark: "chip",
+        });
+      }
+      if (activeTrip.legs.length > 1) {
         pins.push({
           ...first.alight,
           label: "Cambio",
@@ -250,10 +283,10 @@ export function TransitShell() {
         color: last.color,
         mark: "chip",
       });
-      if (destination && !destAtStop) {
+      if (activeDestination && !destAtStop) {
         pins.push({
-          lat: destination.lat,
-          lng: destination.lng,
+          lat: activeDestination.lat,
+          lng: activeDestination.lng,
           label: "B",
           color: "#9f1239",
           mark: "letter",
@@ -275,10 +308,10 @@ export function TransitShell() {
       });
     }
     return pins;
-  }, [destination, mode, origin, trip, walkChips]);
+  }, [activeDestination, activeTrip, guided, mode, origin, rideLive, trackedVehicle, walkChips]);
 
   const peeking = isMobile && !sheetOpen;
-  const guideShown = guided !== null && mode === "plan";
+  const guideShown = guided !== null;
   const peekContent =
     !peeking || nearbyOpen || guideShown
       ? null
@@ -288,8 +321,8 @@ export function TransitShell() {
               kind: "trip",
               plan: trip,
               times: tripTimes,
-              bus: tripTimes?.plate
-                ? (liveBuses.find((item) => item.plate === tripTimes.plate) ?? null)
+              bus: (trip.boarded?.plate ?? tripTimes?.plate)
+                ? (liveBuses.find((item) => item.plate === (trip.boarded?.plate ?? tripTimes?.plate)) ?? null)
                 : null,
             } as const)
           : null
@@ -324,6 +357,20 @@ export function TransitShell() {
     if (dy <= -SWIPE_PX) setPanelOpen(true);
     else if (dy >= SWIPE_PX) setPanelOpen(false);
     else setPanelOpen((open) => !open);
+  };
+
+  const startPlanFromVehicle = (place: TripPlace) => {
+    if (guidedRef.current) return;
+    setOrigin(place);
+    setDestination(null);
+    setTrip(null);
+    setGuided(null);
+    setMode("plan");
+    setNearbyOpen(false);
+    setFocusedPlate(null);
+    setPickTarget("destination");
+    setPickGuard((nonce) => nonce + 1);
+    setPanelOpen(false);
   };
 
   const handleSelectLine = (lineId: string, variantId?: string, plate?: string) => {
@@ -362,9 +409,9 @@ export function TransitShell() {
           buses={liveBuses}
           tripPaths={tripPaths}
           tripPins={tripPins}
-          onSelectLine={handleSelectLine}
+          onSelectLine={guided ? undefined : handleSelectLine}
           onClearLine={
-            mode === "plan"
+            guided || mode === "plan"
               ? undefined
               : () => {
                   if (!selectedLineId && !focusedPlate) return;
@@ -375,8 +422,12 @@ export function TransitShell() {
                   });
                 }
           }
-          pickTarget={mode === "plan" ? pickTarget : null}
+          pickTarget={guided || mode !== "plan" ? null : pickTarget}
+          pickGuard={pickGuard}
+          onPlanFromVehicle={guided ? undefined : startPlanFromVehicle}
+          freezeView={Boolean(guided)}
           onPickPlace={(place) => {
+            if (guided) return;
             if (pickTarget === "origin") {
               setOrigin(place);
               if (!destination) {
@@ -398,7 +449,7 @@ export function TransitShell() {
             setPanelOpen(true);
           }}
           onHoldPlace={
-            mode === "plan"
+            !guided && mode === "plan"
               ? (place) => {
                   if (!origin) {
                     setOrigin(place);
@@ -415,9 +466,9 @@ export function TransitShell() {
                 }
               : undefined
           }
-          holdHint={mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
+          holdHint={guided || mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
           liveOffline={live.offline}
-          focusPlate={focusedPlate}
+          focusPlate={guided ? trackedPlate : focusedPlate}
           stopRequest={stopRequest}
           sheetKey={sheetKey}
           onStopOpen={() => {
@@ -484,7 +535,9 @@ export function TransitShell() {
           <div className="flex min-w-0 flex-1 rounded-md bg-muted/50 p-0.5 text-[13px] font-medium">
             <button
               type="button"
+              disabled={Boolean(guided)}
               onClick={() => {
+                if (guided) return;
                 setMode("lines");
                 setPanelOpen(true);
               }}
@@ -492,7 +545,8 @@ export function TransitShell() {
                 "flex-1 rounded px-2 py-2 transition-colors md:py-1",
                 mode === "lines"
                   ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+                guided && "opacity-40"
               )}
             >
               Líneas
@@ -542,8 +596,10 @@ export function TransitShell() {
 
         {guideShown && guided && (
           <TripGuide
+            key={guided.plan.id}
             guided={guided}
             times={tripTimes}
+            vehicle={guideVehicle}
             compact={peeking}
             onStop={() => setGuided(null)}
             onExpand={() => setPanelOpen(true)}
@@ -563,22 +619,27 @@ export function TransitShell() {
               destination={destination}
               pickTarget={pickTarget}
               onOrigin={(place) => {
+                if (guided) return;
                 setOrigin(place);
                 if (place) setPickTarget(null);
               }}
               onDestination={(place) => {
+                if (guided) return;
                 setDestination(place);
                 if (place) setPickTarget(null);
               }}
               onPickTarget={(target) => {
+                if (guided) return;
                 setPickTarget(target);
                 if (target) setPanelOpen(false);
               }}
               onSelect={handleTripSelect}
               onTimes={setTripTimes}
+              vehicles={liveBuses}
               onStart={(plan, to) => {
                 setGuided({ plan, destination: to });
                 setTrip(plan);
+                setPickTarget(null);
                 setPanelOpen(false);
               }}
             />
@@ -657,6 +718,14 @@ export function TransitShell() {
                   liveStatus={live.status}
                   focusPlate={focusedPlate}
                   onFocusPlate={setFocusedPlate}
+                  onPlanFrom={(bus: LiveBus) =>
+                    startPlanFromVehicle(
+                      placeFromVehicle(bus, {
+                        serviceId: resolvedVariantId ?? undefined,
+                        code: selectedLine?.code,
+                      })
+                    )
+                  }
                   className="max-md:border-t-0"
                 />
               </div>

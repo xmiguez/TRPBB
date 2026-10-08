@@ -1,7 +1,7 @@
-import { isPathStop, visitsOfStop, type MapStop, type StopLine } from "@/lib/map-stops";
+import { isPathStop, orderedStopsOfService, visitsOfStop, type MapStop, type StopLine } from "@/lib/map-stops";
 import { approachSpeed, type SpeedProfile } from "@/lib/learned-speed";
-import { busEtaSeconds, metersUntilBoard } from "@/lib/plan-trip";
-import { locateOnPath } from "@/lib/predict-bus";
+import { busEtaSeconds, metersUntilBoard, type TripLeg, type TripPlan } from "@/lib/plan-trip";
+import { locateOnPath, projectedOnPath } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
 import type { LiveBus } from "@/lib/types";
 
@@ -62,7 +62,7 @@ function arrivalsAlongPath(
 
   const arrivals: StopArrival[] = [];
   for (const bus of buses) {
-    const located = locateOnPath(path, bus);
+    const located = projectedOnPath(path, bus, now);
     if (located.dist > ON_PATH_M) continue;
     const remaining = target.along - located.along;
     if (remaining < -PASSED_M) continue;
@@ -100,12 +100,13 @@ export function progressAtStops(
   stops: ProgressStop[],
   bus: LiveBus | null,
   now = Date.now(),
-  profile?: SpeedProfile
+  profile?: SpeedProfile,
+  maxOffPath = ON_PATH_M
 ): StopProgress[] | null {
   const path = pathIndexForService(serviceId);
   if (!bus || !path || stops.length === 0) return null;
-  const located = locateOnPath(path, bus);
-  if (located.dist > ON_PATH_M) return null;
+  const located = projectedOnPath(path, bus, now);
+  if (located.dist > maxOffPath) return null;
 
   const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
   let minAlong = 0;
@@ -170,4 +171,79 @@ export function marksAtStop(
 
 export function nextStopOf(progress: StopProgress[] | undefined) {
   return progress?.find((item) => item.state === "arriving" || item.state === "next") ?? null;
+}
+
+export type LiveRideProgress = {
+  nextName: string;
+  nextLabel: string | null;
+  /** Stops still ahead, including the next one. */
+  remaining: number;
+  /** Intervals left, same idea as `TripLeg.stopCount`. */
+  stopCount: number;
+  next: { id: string; lat: number; lng: number };
+  remainingMeters: number;
+  atAlight: boolean;
+  /** Projected vehicle on the route, aligned with the map icon. */
+  here: { lat: number; lng: number };
+};
+
+const ABOARD_OFF_PATH_M = 400;
+
+export function liveLegStops(leg: TripLeg) {
+  return orderedStopsOfService(leg.serviceId).slice(
+    leg.boardIndex,
+    leg.boardIndex + leg.stopCount + 1
+  );
+}
+
+/** Stop-by-stop progress of one ride, using the vehicle (or the traveller) on the route. */
+export function liveLegProgress(
+  leg: TripLeg,
+  bus: LiveBus | null,
+  now = Date.now()
+): StopProgress[] | null {
+  if (!bus) return null;
+  const stops = liveLegStops(leg);
+  if (stops.length === 0) return null;
+  return progressAtStops(
+    leg.serviceId,
+    stops.map((stop) => ({ id: stop.id, lat: stop.lat, lng: stop.lng })),
+    bus,
+    now,
+    undefined,
+    ABOARD_OFF_PATH_M
+  );
+}
+
+/** Where a boarded trip is along its first leg, given the vehicle's live position. */
+export function liveRideProgress(
+  plan: TripPlan,
+  bus: LiveBus | null,
+  now = Date.now()
+): LiveRideProgress | null {
+  const first = plan.legs[0];
+  if (!bus || !first) return null;
+  const stops = liveLegStops(first);
+  if (stops.length === 0) return null;
+  const progress = liveLegProgress(first, bus, now);
+  if (!progress) return null;
+  const current = nextStopOf(progress);
+  const stop = current && stops.find((item) => item.id === current.stopId);
+  if (!current || !stop) return null;
+  const remaining = progress.filter((item) => item.state !== "passed").length;
+  const path = pathIndexForService(first.serviceId);
+  const located = path ? projectedOnPath(path, bus, now) : null;
+  const alight = path ? locateOnPath(path, first.alight) : null;
+  const remainingMeters =
+    located && alight ? Math.max(0, alight.along - located.along) : Math.max(0, first.rideMeters);
+  return {
+    nextName: stop.name,
+    nextLabel: current.label,
+    remaining,
+    stopCount: Math.max(0, remaining - 1),
+    next: { id: stop.id, lat: stop.lat, lng: stop.lng },
+    remainingMeters,
+    atAlight: remaining <= 1,
+    here: located?.point ?? { lat: bus.lat, lng: bus.lng },
+  };
 }
