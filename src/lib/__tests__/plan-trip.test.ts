@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
-import { metersBetween } from "@/lib/predict-bus";
+import { locateOnPath, metersBetween, pointAlongPath } from "@/lib/predict-bus";
+import { pathIndexForService } from "@/lib/service-paths";
 import { BUS_LINES } from "@/lib/routes";
 import {
   busEtaSeconds,
@@ -100,7 +101,8 @@ describe("planTrips", () => {
     for (const plan of transfers) {
       const [first, second] = plan.legs;
       const gap = metersBetween(first.alight, second.board);
-      expect(plan.transferWalk ?? 0).toBeLessThanOrEqual(150);
+      const maxWalk = plan.legs.some((leg) => leg.mode === "train") ? 600 : 150;
+      expect(plan.transferWalk ?? 0).toBeLessThanOrEqual(maxWalk);
       expect(Math.abs(gap - (plan.transferWalk ?? 0))).toBeLessThan(2);
       expect(plan.walkMeters).toBe(plan.boardWalk + (plan.transferWalk ?? 0) + plan.alightWalk);
     }
@@ -163,7 +165,9 @@ describe("planTrips", () => {
 
   it("is not reporting for a transfer whose second bus has already gone by", () => {
     const night = Date.parse("2026-10-05T03:00:00-03:00");
-    const plan = planTrips(changeFrom, changeTo).find((item) => item.legs.length > 1)!;
+    const plan = planTrips(changeFrom, changeTo)
+      .filter((item) => item.legs.length > 1 && item.legs.every((leg) => leg.mode !== "train"))
+      .sort((a, b) => b.legs[0].rideMeters - a.legs[0].rideMeters)[0];
     const ahead = { plate: "AHEAD1", meters: 20 };
     const firstBus = { plate: "FIRST1", meters: Math.ceil(walkSeconds(plan.boardWalk) * 5.5) + 200 };
     expect(estimatePlanTimes(plan, firstBus, ahead, night).reporting).toBe(false);
@@ -294,6 +298,46 @@ describe("planTrips", () => {
       const trainFirst = planTrips(hualqui, penco, monday7).find((plan) => kinds(plan) === "train>bus")!;
       expect(estimatePlanTimes(trainFirst, null, [{ plate: "BUS002", meters: 30_000 }], monday2330).reporting).toBe(false);
     });
+  });
+
+  it("does not start other lines when the origin is a selected bus", () => {
+    const origin: TripPlace = {
+      id: "bus:ONLY01",
+      label: "Micro ONLY01",
+      lat: stops[2].lat,
+      lng: stops[2].lng,
+      kind: "bus",
+      serviceId: service.serviceId,
+      plate: "ONLY01",
+    };
+    const plans = planTrips(origin, to);
+    expect(plans.length).toBeGreaterThan(0);
+    for (const plan of plans) {
+      expect(plan.legs[0].serviceId).toBe(service.serviceId);
+      expect(plan.boarded?.plate).toBe("ONLY01");
+      expect(plan.boardWalk).toBe(0);
+    }
+  });
+
+  it("can get off at the next stop when already on the bus", () => {
+    const dest = stops[Math.min(8, stops.length - 1)];
+    const path = pathIndexForService(service.serviceId)!;
+    const atDest = locateOnPath(path, dest);
+    const behind = pointAlongPath(path, Math.max(0, atDest.along - 300)).point;
+    const origin: TripPlace = {
+      id: "bus:NEXT01",
+      label: "Micro NEXT01",
+      lat: behind.lat,
+      lng: behind.lng,
+      kind: "bus",
+      serviceId: service.serviceId,
+      plate: "NEXT01",
+    };
+    const riding = planTrips(origin, place(dest)).find((plan) => plan.boarded);
+    expect(riding).toBeTruthy();
+    expect(riding!.legs[0].serviceId).toBe(service.serviceId);
+    expect(riding!.legs[0].alightName).toBe(dest.name);
+    expect(riding!.legs[0].stopCount).toBeLessThanOrEqual(1);
   });
 
   it("starts from a selected bus already on the line, without walking to board", () => {

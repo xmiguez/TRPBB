@@ -22,6 +22,16 @@ export function meanOfSegments(segments: Record<string, number>) {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
+function stretchSpeed(profile: SpeedProfile | undefined, along: number, fallbackMps: number) {
+  const learned = profile?.segments[String(Math.floor(Math.max(0, along) / SEGMENT_M))] ?? profile?.meanMps;
+  return learned != null ? clampSpeed(learned) : fallbackMps;
+}
+
+/** Typical speed on the stretch that contains `along`, else the service average, else `fallbackMps`. */
+export function speedAtAlong(profile: SpeedProfile | undefined, along: number, fallbackMps: number) {
+  return stretchSpeed(profile, along, fallbackMps);
+}
+
 /** Time to drive from one point of the route to another, stretch by stretch. */
 export function travelSeconds(
   profile: SpeedProfile | undefined,
@@ -36,13 +46,38 @@ export function travelSeconds(
   let seconds = 0;
   let cursor = start;
   while (cursor < end) {
-    const segment = Math.floor(cursor / SEGMENT_M);
-    const stretchEnd = Math.min(end, (segment + 1) * SEGMENT_M);
-    const learned = profile?.segments[String(segment)] ?? profile?.meanMps ?? fallbackMps;
-    seconds += (stretchEnd - cursor) / clampSpeed(learned);
+    const stretchEnd = Math.min(end, (Math.floor(cursor / SEGMENT_M) + 1) * SEGMENT_M);
+    seconds += (stretchEnd - cursor) / stretchSpeed(profile, cursor, fallbackMps);
     cursor = stretchEnd;
   }
   return seconds;
+}
+
+/**
+ * How far a bus gets in `seconds` starting at `fromAlong`, using learned stretch
+ * speeds when they exist. Caps at `maxMeters` so a stale fix cannot jump the route.
+ */
+export function travelMeters(
+  profile: SpeedProfile | undefined,
+  fromAlong: number,
+  seconds: number,
+  fallbackMps: number,
+  maxMeters = Infinity
+) {
+  if (!(seconds > 0) || !(maxMeters > 0)) return 0;
+  let remaining = seconds;
+  let along = Math.max(0, fromAlong);
+  let meters = 0;
+  while (remaining > 0 && meters < maxMeters) {
+    const speed = Math.max(stretchSpeed(profile, along, fallbackMps), 0.1);
+    const stretchEnd = (Math.floor(along / SEGMENT_M) + 1) * SEGMENT_M;
+    const step = Math.min(stretchEnd - along, maxMeters - meters, speed * remaining);
+    if (step <= 0) break;
+    along += step;
+    meters += step;
+    remaining -= step / speed;
+  }
+  return meters;
 }
 
 /** Speed to use for a bus approaching a stop: the service average, else the default. */

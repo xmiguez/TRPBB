@@ -28,7 +28,7 @@ import {
 } from "@/lib/saved";
 import { acquireFix } from "@/lib/geolocation";
 import { track } from "@/lib/track";
-import { loadSpeedProfiles } from "@/lib/use-speed-profiles";
+import { loadSpeedProfiles, useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { describeStatus, serviceStatusOf, type ServiceStatus } from "@/lib/service-hours";
 import { useLatest } from "@/lib/use-latest";
 import { operatorForLine } from "@/lib/operators";
@@ -354,7 +354,10 @@ function PlanSummary({
   const [first, second] = plan.legs;
   const alight = second ?? first;
   const now = useNow(plan.boarded && bus ? 5_000 : 60_000);
-  const live = plan.boarded ? liveRideProgress(plan, bus, now) : null;
+  const rideProfiles = useSpeedProfiles(plan.boarded ? [first.serviceId] : []);
+  const live = plan.boarded
+    ? liveRideProgress(plan, bus, now, rideProfiles[first.serviceId])
+    : null;
   const notice = planNotice(plan, arrival);
   const stops = live
     ? live.atAlight
@@ -657,7 +660,9 @@ function useApproachingBuses(plans: TripPlan[]) {
           plan.boarded && first.mode !== "train"
             ? (fleet.find((item) => item.plate === plan.boarded?.plate) ?? null)
             : null;
-        const live = vehicle ? liveRideProgress(plan, vehicle, now) : null;
+        const live = vehicle
+          ? liveRideProgress(plan, vehicle, now, speeds[first.serviceId])
+          : null;
         const timed =
           plan.boarded && live
             ? {

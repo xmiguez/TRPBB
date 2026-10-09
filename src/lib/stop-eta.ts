@@ -25,7 +25,7 @@ export function arrivalsAtStop(
   profile?: SpeedProfile
 ): StopArrival[] {
   const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
-  if (isPathStop(stop.id)) return arrivalsAlongPath(line, stop, buses, now, speed);
+  if (isPathStop(stop.id)) return arrivalsAlongPath(line, stop, buses, now, speed, profile);
 
   const visits = visitsOfStop(line.serviceId, stop.id);
   if (visits.length === 0) return [];
@@ -53,7 +53,8 @@ function arrivalsAlongPath(
   stop: MapStop,
   buses: LiveBus[],
   now: number,
-  speed: number
+  speed: number,
+  profile?: SpeedProfile
 ): StopArrival[] {
   const path = pathIndexForService(line.serviceId);
   if (!path) return [];
@@ -62,7 +63,7 @@ function arrivalsAlongPath(
 
   const arrivals: StopArrival[] = [];
   for (const bus of buses) {
-    const located = projectedOnPath(path, bus, now);
+    const located = projectedOnPath(path, bus, now, profile);
     if (located.dist > ON_PATH_M) continue;
     const remaining = target.along - located.along;
     if (remaining < -PASSED_M) continue;
@@ -105,7 +106,7 @@ export function progressAtStops(
 ): StopProgress[] | null {
   const path = pathIndexForService(serviceId);
   if (!bus || !path || stops.length === 0) return null;
-  const located = projectedOnPath(path, bus, now);
+  const located = projectedOnPath(path, bus, now, profile);
   if (located.dist > maxOffPath) return null;
 
   const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
@@ -200,7 +201,8 @@ export function liveLegStops(leg: TripLeg) {
 export function liveLegProgress(
   leg: TripLeg,
   bus: LiveBus | null,
-  now = Date.now()
+  now = Date.now(),
+  profile?: SpeedProfile
 ): StopProgress[] | null {
   if (!bus) return null;
   const stops = liveLegStops(leg);
@@ -210,7 +212,7 @@ export function liveLegProgress(
     stops.map((stop) => ({ id: stop.id, lat: stop.lat, lng: stop.lng })),
     bus,
     now,
-    undefined,
+    profile,
     ABOARD_OFF_PATH_M
   );
 }
@@ -219,20 +221,21 @@ export function liveLegProgress(
 export function liveRideProgress(
   plan: TripPlan,
   bus: LiveBus | null,
-  now = Date.now()
+  now = Date.now(),
+  profile?: SpeedProfile
 ): LiveRideProgress | null {
   const first = plan.legs[0];
   if (!bus || !first) return null;
   const stops = liveLegStops(first);
   if (stops.length === 0) return null;
-  const progress = liveLegProgress(first, bus, now);
+  const progress = liveLegProgress(first, bus, now, profile);
   if (!progress) return null;
   const current = nextStopOf(progress);
   const stop = current && stops.find((item) => item.id === current.stopId);
   if (!current || !stop) return null;
   const remaining = progress.filter((item) => item.state !== "passed").length;
   const path = pathIndexForService(first.serviceId);
-  const located = path ? projectedOnPath(path, bus, now) : null;
+  const located = path ? projectedOnPath(path, bus, now, profile) : null;
   const alight = path ? locateOnPath(path, first.alight) : null;
   const remainingMeters =
     located && alight ? Math.max(0, alight.along - located.along) : Math.max(0, first.rideMeters);

@@ -11,11 +11,12 @@ import {
   walkPace,
 } from "@/components/transit/trip-planner";
 import { operatorForLine } from "@/lib/operators";
-import { orderedStopsOfService } from "@/lib/map-stops";
+import { orderedStopsOfService, stopsAlongVariant } from "@/lib/map-stops";
 import { walkSeconds, type PlanTimes, type TripPlan } from "@/lib/plan-trip";
 import { liveRideProgress, nextStopOf, progressAtStops } from "@/lib/stop-eta";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
+import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { cn } from "@/lib/utils";
 
 type PeekSummaryProps =
@@ -59,24 +60,28 @@ function LineRecap({
   bus: LiveBus | null;
 }) {
   const now = useNow(bus ? 5_000 : 60_000);
+  const profiles = useSpeedProfiles([variant.id]);
+  const profile = profiles[variant.id];
   const next = useMemo(() => {
     if (!bus) return null;
+    const stops = stopsAlongVariant(variant.id, variant.landmarks);
     const progress = progressAtStops(
       variant.id,
-      variant.landmarks.map((stop) => ({
+      stops.map((stop) => ({
         id: stop.id,
         lat: stop.coordinates.lat,
         lng: stop.coordinates.lng,
       })),
       bus,
-      now
+      now,
+      profile
     );
     const current = nextStopOf(progress ?? undefined);
     if (!current) return null;
-    const stop = variant.landmarks.find((item) => item.id === current.stopId);
+    const stop = stops.find((item) => item.id === current.stopId);
     if (!stop) return null;
     return { name: stop.name, label: current.label };
-  }, [bus, now, variant]);
+  }, [bus, now, profile, variant]);
 
   return (
     <span className="min-w-0 flex-1">
@@ -114,8 +119,10 @@ function TripRecap({
   const first = plan.legs[0];
   const last = plan.legs[plan.legs.length - 1];
   const now = useNow(bus ? 5_000 : 15_000);
+  const profiles = useSpeedProfiles([first.serviceId]);
+  const profile = profiles[first.serviceId];
 
-  const ride = plan.boarded ? liveRideProgress(plan, bus, now) : null;
+  const ride = plan.boarded ? liveRideProgress(plan, bus, now, profile) : null;
   const next = useMemo(() => {
     if (ride) {
       return {
@@ -135,7 +142,8 @@ function TripRecap({
       first.serviceId,
       stops.map((stop) => ({ id: stop.id, lat: stop.lat, lng: stop.lng })),
       bus,
-      now
+      now,
+      profile
     );
     const current = nextStopOf(progress ?? undefined);
     const stop = current && stops.find((item) => item.id === current.stopId);
@@ -147,7 +155,7 @@ function TripRecap({
       remaining: null as number | null,
       atAlight: false,
     };
-  }, [bus, first, now, ride]);
+  }, [bus, first, now, profile, ride]);
 
   const notice = planNotice(plan, times ?? undefined);
   const elapsed = times ? (now - times.computedAt) / 1000 : 0;

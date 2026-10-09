@@ -1,17 +1,7 @@
-import plannerIndex from "@/data/planner-index.json";
 import osmStops from "@/data/osm-stops.json";
 import osmStopServices from "@/data/osm-stop-services.json";
-
-type StopTuple = [string, string, number, number];
-
-type PlannerService = {
-  id: string;
-  code: string;
-  direction: "I" | "R";
-  headsign: string;
-  color: string;
-  stops: number[];
-};
+import { plannerBase, type StopTuple } from "@/lib/planner-data";
+import type { RouteStop } from "@/lib/types";
 
 export type StopLine = {
   serviceId: string;
@@ -29,10 +19,7 @@ export type MapStop = {
   lines: StopLine[];
 };
 
-const index = plannerIndex as {
-  stops: StopTuple[];
-  services: PlannerService[];
-};
+const index = plannerBase;
 
 const linesByStop = new Map<number, StopLine[]>();
 
@@ -82,16 +69,20 @@ const serviceLines = new Map<string, StopLine>(
   ])
 );
 
-/** Paraderos de OpenStreetMap que el GTFS no trae. */
-export const OSM_STOPS: MapStop[] = (osmStops as StopTuple[]).map((stop) => ({
-  id: stop[0],
-  name: stop[1],
-  lat: stop[2],
-  lng: stop[3],
-  lines: (OSM_SERVICES[stop[0]] ?? [])
-    .flatMap((serviceId) => serviceLines.get(serviceId) ?? [])
-    .sort((a, b) => a.code.localeCompare(b.code, "es", { numeric: true })),
-}));
+const mappedIds = new Set(MAP_STOPS.map((stop) => stop.id));
+
+/** Paraderos de OpenStreetMap que el GTFS no trae y aún no están en la secuencia. */
+export const OSM_STOPS: MapStop[] = (osmStops as StopTuple[])
+  .filter((stop) => !mappedIds.has(stop[0]))
+  .map((stop) => ({
+    id: stop[0],
+    name: stop[1],
+    lat: stop[2],
+    lng: stop[3],
+    lines: (OSM_SERVICES[stop[0]] ?? [])
+      .flatMap((serviceId) => serviceLines.get(serviceId) ?? [])
+      .sort((a, b) => a.code.localeCompare(b.code, "es", { numeric: true })),
+  }));
 
 /** Paradero sin posición en la secuencia GTFS: sus llegadas se miden sobre el trazado. */
 export function isPathStop(stopId: string) {
@@ -139,6 +130,17 @@ export function stopsForService(serviceId: string) {
     if (stop) stops.push(stop);
   }
   return stops;
+}
+
+/** Full stop sequence of a variant, including OSM intermediates; landmarks only if the planner has none. */
+export function stopsAlongVariant(variantId: string, fallback: RouteStop[] = []): RouteStop[] {
+  const stops = orderedStopsOfService(variantId);
+  if (stops.length === 0) return fallback;
+  return stops.map((stop) => ({
+    id: stop.id,
+    name: stop.name,
+    coordinates: { lat: stop.lat, lng: stop.lng },
+  }));
 }
 
 const byCoordinate = new Map(

@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
+import type { SpeedProfile } from "@/lib/learned-speed";
 import { BUS_LINES } from "@/lib/routes";
+import { serviceIdOf } from "@/lib/fleet-history";
 import {
   buildPathIndex,
   estimateSpeed,
@@ -59,19 +61,33 @@ function pathFor(bus: LiveBus, line: BusLine | null, variant: RouteVariant | nul
   return null;
 }
 
+function profileFor(
+  bus: LiveBus,
+  variant: RouteVariant | null,
+  profiles: Record<string, SpeedProfile>
+) {
+  const fromBus = serviceIdOf(bus);
+  if (fromBus && profiles[fromBus]) return profiles[fromBus];
+  if (variant && profiles[variant.id]) return profiles[variant.id];
+  return undefined;
+}
+
 export function usePredictedBuses(
   buses: LiveBus[],
   line: BusLine | null,
-  variant: RouteVariant | null = null
+  variant: RouteVariant | null = null,
+  profiles: Record<string, SpeedProfile> = {}
 ) {
   const [predicted, setPredicted] = useState<PredictedBus[]>(buses);
   const motion = useRef(new Map<string, BusMotion>());
   const busesRef = useRef(buses);
   const lineRef = useRef(line);
   const variantRef = useRef(variant);
+  const profilesRef = useRef(profiles);
   busesRef.current = buses;
   lineRef.current = line;
   variantRef.current = variant;
+  profilesRef.current = profiles;
 
   useEffect(() => {
     const project = () => {
@@ -92,7 +108,13 @@ export function usePredictedBuses(
           lng: bus.lng,
           along: path === previous?.path ? previous?.along : undefined,
         };
-        const result = predictBus(bus, path, state, now);
+        const result = predictBus(
+          bus,
+          path,
+          state,
+          now,
+          profileFor(bus, variantRef.current, profilesRef.current)
+        );
         state.along = result.glide?.fixAlong;
         state.path = path;
         motion.current.set(bus.plate, state);
@@ -107,7 +129,7 @@ export function usePredictedBuses(
     project();
     const timer = window.setInterval(project, buses.length > 40 ? 1000 : 500);
     return () => window.clearInterval(timer);
-  }, [buses, line, variant]);
+  }, [buses, line, profiles, variant]);
 
   return predicted;
 }

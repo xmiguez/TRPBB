@@ -6,8 +6,10 @@ import { Marker, Popup, useMap } from "react-leaflet";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
 import { latLngForVisibleView, readableRouteColor } from "@/components/transit/map/helpers";
 import { useViewport } from "@/components/transit/map/hooks";
+import { serviceIdOf } from "@/lib/fleet-history";
 import { glideStep, locateOnPath, pointAlongPath, type PathIndex, type PredictedBus } from "@/lib/predict-bus";
 import { usePredictedBuses } from "@/lib/use-predicted-buses";
+import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 
 // Below this many buses every marker stays mounted, so none pops in after a pan or zoom.
@@ -38,7 +40,15 @@ export function LiveBusLayer({
 }) {
   const map = useMap();
   const zoomingRef = useRef(false);
-  const predictedBuses = usePredictedBuses(buses, line, variant);
+  const serviceIds = useMemo(() => {
+    if (variant) return [variant.id];
+    return [...new Set(buses.flatMap((bus) => {
+      const id = serviceIdOf(bus);
+      return id ? [id] : [];
+    }))];
+  }, [buses, variant]);
+  const profiles = useSpeedProfiles(serviceIds);
+  const predictedBuses = usePredictedBuses(buses, line, variant, profiles);
   const view = useViewport(map, zoomingRef);
   const focusedBus = focusPlate
     ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)

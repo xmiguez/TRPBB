@@ -1,4 +1,5 @@
 import type { Coordinates, LiveBus } from "@/lib/types";
+import { speedAtAlong, travelMeters, type SpeedProfile } from "@/lib/learned-speed";
 
 const EARTH = 6371000;
 const DEFAULT_SPEED = 7.6;
@@ -257,16 +258,35 @@ function glideOf(path: PathIndex, along: number, fixAlong: number, speed: number
   return { path, along, fixAlong, speed };
 }
 
+function leadAgeSeconds(seenAt: string, now: number) {
+  return Math.min(ageSeconds(seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
+}
+
+function leadMeters(
+  along: number,
+  age: number,
+  fallbackMps: number,
+  profile?: SpeedProfile
+) {
+  if (fallbackMps <= 0 || age <= 0) return 0;
+  return travelMeters(profile, along, age, fallbackMps, MAX_LEAD_M);
+}
+
 /**
  * Where the bus sits on this route right now: GPS snapped to the path, then advanced
  * by the same feed-lag lead as the map icon.
  */
-export function projectedOnPath(path: PathIndex, bus: LiveBus, now = Date.now()) {
+export function projectedOnPath(
+  path: PathIndex,
+  bus: LiveBus,
+  now = Date.now(),
+  profile?: SpeedProfile
+) {
   const fix = locateOnPath(path, bus);
   if (bus.estimated) return fix;
-  const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
+  const age = leadAgeSeconds(bus.seenAt, now);
   const speed = Math.max(DEFAULT_SPEED, 6);
-  const lead = Math.min(speed * age, MAX_LEAD_M);
+  const lead = leadMeters(fix.along, age, speed, profile);
   if (lead < 8) return fix;
   const along = Math.min(fix.along + lead, path.length);
   const next = pointAlongPath(path, along);
@@ -277,25 +297,27 @@ export function predictBus(
   bus: LiveBus,
   path: PathIndex | null,
   motion: BusMotion | undefined,
-  now: number
+  now: number,
+  profile?: SpeedProfile
 ): PredictedBus {
   const stopped = motion?.speed === 0;
   const speed = stopped ? 0 : Math.max(motion?.speed ?? DEFAULT_SPEED, 6);
   let located = path ? locateOnPath(path, bus, Math.max(0, (motion?.along ?? 0) - 150)) : null;
   if (path && located && located.dist > OFF_PATH_M) located = locateOnPath(path, bus);
   const onPath = path && located && located.dist <= OFF_PATH_M ? { path, located } : null;
+  const cruise = stopped ? 0 : speedAtAlong(profile, located?.along ?? 0, speed);
 
   if (stopped) {
     if (!onPath) return bus;
     return { ...bus, bearing: onPath.located.heading, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) };
   }
 
-  const age = Math.min(ageSeconds(bus.seenAt, now) + EXTRA_LAG_S, MAX_AGE_S);
-  const lead = Math.min(speed * age, MAX_LEAD_M);
+  const age = leadAgeSeconds(bus.seenAt, now);
 
   if (onPath) {
+    const lead = leadMeters(onPath.located.along, age, speed, profile);
     if (lead < 8) {
-      return { ...bus, bearing: onPath.located.heading, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, speed) };
+      return { ...bus, bearing: onPath.located.heading, glide: glideOf(onPath.path, onPath.located.along, onPath.located.along, cruise) };
     }
     const along = Math.min(onPath.located.along + lead, onPath.path.length);
     const next = pointAlongPath(onPath.path, along);
@@ -304,10 +326,11 @@ export function predictBus(
       lat: next.point.lat,
       lng: next.point.lng,
       bearing: next.heading,
-      glide: glideOf(onPath.path, along, onPath.located.along, speed),
+      glide: glideOf(onPath.path, along, onPath.located.along, cruise),
     };
   }
 
+  const lead = Math.min(speed * age, MAX_LEAD_M);
   if (lead < 8) return bus;
   const moved = moveByBearing(bus, bus.bearing, lead);
   return { ...bus, lat: moved.lat, lng: moved.lng };

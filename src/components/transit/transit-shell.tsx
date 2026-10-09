@@ -31,6 +31,7 @@ import { liveRideProgress } from "@/lib/stop-eta";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
 import { readTripFromSearch, tripUrl } from "@/lib/trip-url";
 import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
+import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { useScheduledTrains } from "@/lib/use-scheduled-trains";
 import { useReverseLabel } from "@/lib/use-reverse-label";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -215,7 +216,11 @@ export function TransitShell() {
   const guideVehicle = guidePlate
     ? (liveBuses.find((item) => item.plate === guidePlate) ?? null)
     : null;
-  const rideLive = activeTrip ? liveRideProgress(activeTrip, trackedVehicle) : null;
+  const rideServiceId = activeTrip?.legs[0]?.serviceId;
+  const rideProfiles = useSpeedProfiles(rideServiceId ? [rideServiceId] : []);
+  const rideLive = activeTrip
+    ? liveRideProgress(activeTrip, trackedVehicle, Date.now(), rideServiceId ? rideProfiles[rideServiceId] : undefined)
+    : null;
   const tripPaths = useMemo(() => {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
     return [

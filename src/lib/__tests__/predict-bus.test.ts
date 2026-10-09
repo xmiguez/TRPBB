@@ -115,4 +115,14 @@ describe("projectedOnPath", () => {
     const predicted = predictBus(bus(-73.09, 20, now), path, undefined, now);
     expect(stale.along).toBeCloseTo(predicted.glide!.along, 5);
   });
+
+  it("advances less through a slow learned stretch than a fast one", () => {
+    const slow = { segments: { "0": 3 }, meanMps: 3, headwayS: null, busesPerHour: null };
+    const fast = { segments: { "0": 12 }, meanMps: 12, headwayS: null, busesPerHour: null };
+    const alongSlow = projectedOnPath(path, bus(-73.09, 20, now), now, slow).along;
+    const alongFast = projectedOnPath(path, bus(-73.09, 20, now), now, fast).along;
+    expect(alongFast).toBeGreaterThan(alongSlow);
+    const predictedSlow = predictBus(bus(-73.09, 20, now), path, undefined, now, slow);
+    expect(alongSlow).toBeCloseTo(predictedSlow.glide!.along, 5);
+  });
 });

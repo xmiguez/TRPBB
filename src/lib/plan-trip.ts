@@ -1,5 +1,5 @@
 import type { Coordinates } from "@/lib/types";
-import plannerIndex from "@/data/planner-index.json";
+import { plannerBase, type PlannerService, type StopTuple } from "@/lib/planner-data";
 import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
 import { LEAD_SCALE, locateOnPath, MAX_LEAD_S, slicePathBetween } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
@@ -11,18 +11,6 @@ import {
   trainWaitSeconds,
   typicalTrainSeconds,
 } from "@/lib/scheduled-trains";
-
-type StopTuple = [string, string, number, number];
-
-type PlannerService = {
-  id: string;
-  code: string;
-  direction: "I" | "R";
-  headsign: string;
-  color: string;
-  stops: number[];
-  mode?: "train";
-};
 
 /** The bus index plus the Biotren: stations become stops and each direction a service. */
 function withTrains(base: { stops: StopTuple[]; services: PlannerService[] }) {
@@ -52,12 +40,7 @@ function withTrains(base: { stops: StopTuple[]; services: PlannerService[] }) {
   return { stops, services };
 }
 
-const index = withTrains(
-  plannerIndex as {
-    stops: StopTuple[];
-    services: PlannerService[];
-  }
-);
+const index = withTrains(plannerBase);
 
 const WALK_METERS = 500;
 export const MAX_PLAN_WALK_METERS = 1500;
@@ -256,7 +239,14 @@ export function searchStops(query: string, limit = 8): TripPlace[] {
 }
 
 function isExactStop(place: TripPlace, stopIndex: number) {
-  return place.id.startsWith(`stop:${stopIndex}:`);
+  if (!place.id.startsWith("stop:")) return false;
+  const rest = place.id.slice(5);
+  const stopId = index.stops[stopIndex]?.[0];
+  if (!stopId) return false;
+  if (rest === stopId) return true;
+  const colon = rest.indexOf(":");
+  if (colon < 0) return false;
+  return rest.slice(colon + 1) === stopId || rest.startsWith(`${stopIndex}:`);
 }
 
 /**
@@ -264,7 +254,7 @@ function isExactStop(place: TripPlace, stopIndex: number) {
  * lists the stops around it, so lines that merely pass nearby show up as alternatives
  * instead of only the lines that serve that exact stop.
  */
-type BoardHit = { seq: number; meters: number; aboard?: boolean; approach?: number };
+type BoardHit = { seq: number; meters: number; aboard?: boolean; approach?: number; at?: Coordinates };
 
 function nearby(service: PlannerService, place: TripPlace, walk = WALK_METERS): BoardHit[] {
   const radius = place.id.startsWith("stop:") ? Math.max(NEAR_STOP_METERS, walk - 100) : walk;
@@ -277,6 +267,26 @@ function nearby(service: PlannerService, place: TripPlace, walk = WALK_METERS): 
     const distance = meters(place, stopCoords(stopIndex));
     if (distance <= radius) hits.push({ seq, meters: distance });
   });
+  if (hits.some((hit) => hit.meters === 0) || service.mode === "train") return hits;
+
+  const path = pathIndexForService(service.id);
+  const alongs = pathAlongStops(service.id);
+  if (!path || !alongs?.length) return hits;
+  const located = locateOnPath(path, place);
+  if (located.dist > radius) return hits;
+
+  let bestSeq = 0;
+  let bestDiff = Number.POSITIVE_INFINITY;
+  alongs.forEach((along, seq) => {
+    const diff = Math.abs(along - located.along);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSeq = seq;
+    }
+  });
+  const stopMeters = hits.find((hit) => hit.seq === bestSeq)?.meters;
+  if (stopMeters != null && stopMeters <= located.dist + 15) return hits;
+  hits.push({ seq: bestSeq, meters: located.dist, at: located.point });
   return hits;
 }
 
@@ -345,12 +355,14 @@ function boardedOf(place: TripPlace, hit: BoardHit | { aboard?: boolean; approac
 function buildLeg(
   service: PlannerService,
   boardSeq: number,
-  alightSeq: number
+  alightSeq: number,
+  boardAt?: Coordinates,
+  alightAt?: Coordinates
 ): TripLeg {
   const boardIndex = service.stops[boardSeq];
   const alightIndex = service.stops[alightSeq];
-  const board = stopCoords(boardIndex);
-  const alight = stopCoords(alightIndex);
+  const board = boardAt ?? stopCoords(boardIndex);
+  const alight = alightAt ?? stopCoords(alightIndex);
   const stopPath = service.stops
     .slice(boardSeq, alightSeq + 1)
     .map((stopIndex) => stopCoords(stopIndex));
@@ -608,8 +620,21 @@ const routePoints = new Map<string, Coordinates[]>(
   index.services.map((service) => [service.id, service.stops.map((stopIndex) => stopCoords(stopIndex))])
 );
 
-const ON_ROUTE_METERS = 160;
+const ON_ROUTE_METERS = 180;
 const PASSED_METERS = 40;
+
+const stopAlongOnPath = new Map<string, number[]>();
+
+function pathAlongStops(serviceId: string) {
+  const cached = stopAlongOnPath.get(serviceId);
+  if (cached) return cached;
+  const path = pathIndexForService(serviceId);
+  const route = routePoints.get(serviceId);
+  if (!path || !route || route.length === 0) return null;
+  const along = route.map((point) => locateOnPath(path, point).along);
+  stopAlongOnPath.set(serviceId, along);
+  return along;
+}
 
 function projectSegment(from: Coordinates, to: Coordinates, point: Coordinates) {
   const lat0 = (((from.lat + to.lat) / 2) * Math.PI) / 180;
@@ -635,6 +660,13 @@ function projectSegment(from: Coordinates, to: Coordinates, point: Coordinates) 
 
 /** Metres along the service, or `null` if the fix is too far from the path. */
 export function busAlongService(serviceId: string, bus: Coordinates) {
+  const path = pathIndexForService(serviceId);
+  if (path) {
+    const located = locateOnPath(path, bus);
+    if (located.dist > ON_ROUTE_METERS) return null;
+    return located.along;
+  }
+
   const route = routePoints.get(serviceId);
   if (!route || route.length < 2) return null;
 
@@ -655,6 +687,8 @@ export function busAlongService(serviceId: string, bus: Coordinates) {
 }
 
 function stopAlongService(serviceId: string, boardIndex: number) {
+  const along = pathAlongStops(serviceId);
+  if (along && boardIndex >= 0 && boardIndex < along.length) return along[boardIndex];
   const route = routePoints.get(serviceId);
   if (!route || boardIndex < 0 || boardIndex >= route.length) return null;
   let boardAlong = 0;
@@ -731,10 +765,16 @@ function runsAt(plan: TripPlan, now: number) {
   return plan.legs.every((leg, position) => !closedAfter(leg.serviceId, position * LATER_LEG_S, now));
 }
 
+function isOriginService(from: TripPlace, service: PlannerService) {
+  if (!isVehiclePlace(from) || !from.serviceId) return true;
+  return sameVehicleService(service, from);
+}
+
 function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number): TripPlan[] {
   const directs: { score: number; plan: TripPlan }[] = [];
 
   index.services.forEach((service) => {
+    if (!isOriginService(from, service)) return;
     const boards = boardsOf(service, from, reach);
     const alights = nearby(service, to, reach);
     const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
@@ -747,11 +787,14 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
       alightWalk: number;
       aboard?: boolean;
       approach?: number;
+      boardAt?: Coordinates;
+      alightAt?: Coordinates;
     } | null = null;
 
     for (const board of boards) {
       for (const alight of alights) {
-        if (alight.seq <= board.seq) continue;
+        if (alight.seq < board.seq) continue;
+        if (alight.seq === board.seq && !board.aboard) continue;
         const boardWalk = Math.round(board.meters);
         const alightWalk = Math.round(alight.meters);
         const walk = boardWalk + alightWalk;
@@ -778,13 +821,15 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
             alightWalk,
             aboard,
             approach: board.approach,
+            boardAt: board.at,
+            alightAt: alight.at,
           };
         }
       }
     }
 
     if (!best) return;
-    const leg = buildLeg(service, best.board, best.alight);
+    const leg = buildLeg(service, best.board, best.alight, best.boardAt, best.alightAt);
     directs.push({
       score: best.score,
       plan: {
@@ -835,10 +880,13 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
     alightWalk: number;
     aboard?: boolean;
     approach?: number;
+    boardAt?: Coordinates;
+    alightAt?: Coordinates;
   };
   const bestTransfers = new Map<string, TransferCandidate>();
 
   index.services.forEach((service, serviceIndex) => {
+    if (!isOriginService(from, service)) return;
     if (directCodes.has(service.code) && !longFinalWalk.has(service.code)) return;
     const boards = boardsOf(service, from, reach)
       .sort((a, b) => a.meters - b.meters)
@@ -846,7 +894,8 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
     const earliestBoard = Math.min(...boards.map((hit) => hit.seq));
 
     for (const board of boards) {
-      for (let seq = board.seq + 1; seq < service.stops.length; seq += 1) {
+      const firstChange = board.aboard ? board.seq : board.seq + 1;
+      for (let seq = firstChange; seq < service.stops.length; seq += 1) {
         const changeStop = service.stops[seq];
         // Any stop of another line within a short walk of this intermediate stop can be the change.
         for (const { stop: nextStop, meters: changeMeters } of stopsAround(
@@ -860,7 +909,7 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
             const options = alightOptions[visit.service];
             if (options.length === 0) continue;
 
-            let alight: { seq: number; meters: number } | null = null;
+            let alight: BoardHit | null = null;
             let alightScore = Number.POSITIVE_INFINITY;
             for (const hit of options) {
               if (hit.seq <= visit.seq) continue;
@@ -926,6 +975,8 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
               alightWalk,
               aboard,
               approach: board.approach,
+              boardAt: board.at,
+              alightAt: alight.at,
             });
           }
         }
@@ -937,8 +988,8 @@ function planWithin(from: TripPlace, to: TripPlace, reach: number, now: number):
     .sort((a, b) => a.score - b.score)
     .slice(0, MAX_TRANSFER_PLANS)
     .map((item) => {
-      const first = buildLeg(item.service, item.boardSeq, item.changeSeq);
-      const second = buildLeg(item.next, item.nextSeq, item.alightSeq);
+      const first = buildLeg(item.service, item.boardSeq, item.changeSeq, item.boardAt);
+      const second = buildLeg(item.next, item.nextSeq, item.alightSeq, undefined, item.alightAt);
       return {
         score: item.score,
         plan: {

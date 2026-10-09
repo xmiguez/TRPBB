@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { approachSpeed, describeHeadway, meanOfSegments, travelSeconds, type SpeedProfile } from "../learned-speed";
+import {
+  approachSpeed,
+  describeHeadway,
+  meanOfSegments,
+  speedAtAlong,
+  travelMeters,
+  travelSeconds,
+  type SpeedProfile,
+} from "../learned-speed";
 import { busEtaSeconds, estimatePlanTimes, planTrips, type TripPlace } from "../plan-trip";
 import { MAP_STOPS, stopsForService } from "../map-stops";
 
@@ -35,6 +43,31 @@ describe("travelSeconds", () => {
 
   it("clamps absurd speeds", () => {
     expect(travelSeconds(profile({ "0": 0.1 }), 0, 100, 5)).toBeCloseTo(50, 5);
+  });
+});
+
+describe("travelMeters", () => {
+  it("matches a constant fallback speed", () => {
+    expect(travelMeters(undefined, 0, 10, 8)).toBeCloseTo(80, 5);
+  });
+
+  it("slows on a learned stretch and speeds up on the next", () => {
+    const p = profile({ "0": 4, "1": 10 });
+    // 250 m at 4 m/s = 62.5 s; 7.5 s more at 10 m/s = 75 m.
+    expect(travelMeters(p, 0, 70, 8)).toBeCloseTo(325, 5);
+  });
+
+  it("caps how far a stale fix can jump", () => {
+    expect(travelMeters(undefined, 0, 60, 8, 400)).toBe(400);
+  });
+});
+
+describe("speedAtAlong", () => {
+  it("reads the stretch that contains that point", () => {
+    const p = profile({ "0": 4, "1": 10 });
+    expect(speedAtAlong(p, 100, 8)).toBe(4);
+    expect(speedAtAlong(p, 300, 8)).toBe(10);
+    expect(speedAtAlong(undefined, 100, 8)).toBe(8);
   });
 });
 

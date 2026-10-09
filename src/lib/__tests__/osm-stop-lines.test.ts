@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { findStop } from "@/lib/map-stops";
+import { findStop, orderedStopsOfService } from "@/lib/map-stops";
+import { planTrips, type TripPlace } from "@/lib/plan-trip";
 import { arrivalsAtStop } from "@/lib/stop-eta";
-import { pointAlongPath } from "@/lib/predict-bus";
+import { locateOnPath, pointAlongPath } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
 import type { LiveBus } from "@/lib/types";
 
@@ -24,14 +25,7 @@ describe("paradero Lientur - Los Carrera (OSM)", () => {
     expect(target).toBeTruthy();
 
     // Un bus 300 m antes del paradero sobre el mismo recorrido.
-    let along = 0;
-    for (let meters = 0; meters < path.length; meters += 25) {
-      const point = pointAlongPath(path, meters).point;
-      if (Math.hypot(point.lat - stop.lat, point.lng - stop.lng) < 0.00012) {
-        along = meters;
-        break;
-      }
-    }
+    const along = locateOnPath(path, stop).along;
     const behind = pointAlongPath(path, Math.max(0, along - 300)).point;
     const bus: LiveBus = {
       plate: "TEST01",
@@ -41,10 +35,33 @@ describe("paradero Lientur - Los Carrera (OSM)", () => {
       seenAt: new Date().toISOString(),
       direction: "I",
       code: "30Z",
+      estimated: true,
     };
     const [first] = arrivalsAtStop(line, stop, [bus]);
     expect(first).toBeDefined();
     expect(first.meters).toBeGreaterThan(200);
     expect(first.meters).toBeLessThan(450);
+  });
+
+  it("entra en la secuencia del recorrido para planificar y bajar ahí", () => {
+    const sequence = orderedStopsOfService("30Z-I");
+    const seq = sequence.findIndex((item) => item.id === stop.id);
+    expect(seq).toBeGreaterThan(0);
+    const origin: TripPlace = {
+      id: `stop:${sequence[Math.max(0, seq - 4)].id}`,
+      label: sequence[Math.max(0, seq - 4)].name,
+      lat: sequence[Math.max(0, seq - 4)].lat,
+      lng: sequence[Math.max(0, seq - 4)].lng,
+    };
+    const destination: TripPlace = {
+      id: `stop:${stop.id}`,
+      label: stop.name,
+      lat: stop.lat,
+      lng: stop.lng,
+    };
+    const riding = planTrips(origin, destination).find((plan) => plan.legs[0].serviceId === "30Z-I");
+    expect(riding).toBeDefined();
+    expect(riding!.alightWalk).toBeLessThan(80);
+    expect(riding!.legs[0].alightName).toContain("Lientur");
   });
 });

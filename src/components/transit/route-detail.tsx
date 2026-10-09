@@ -9,6 +9,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { describeStatus, serviceStatus, type ServiceStatus } from "@/lib/service-hours";
+import { stopsAlongVariant } from "@/lib/map-stops";
 import type { BusLine, LiveBus, LiveBusStatus } from "@/lib/types";
 import { describeHeadway } from "@/lib/learned-speed";
 import { marksAtStop, nextStopOf, progressByPlate } from "@/lib/stop-eta";
@@ -44,6 +45,10 @@ export function RouteDetail({
   const variant =
     line.variants.find((item) => item.id === selectedVariantId) ??
     line.variants[0];
+  const routeStops = useMemo(
+    () => (variant ? stopsAlongVariant(variant.id, variant.landmarks) : []),
+    [variant]
+  );
 
   const [reporting, setReporting] = useState(false);
   const trackedBuses = focusPlate
@@ -56,7 +61,7 @@ export function RouteDetail({
       variant
         ? progressByPlate(
             variant.id,
-            variant.landmarks.map((stop) => ({
+            routeStops.map((stop) => ({
               id: stop.id,
               lat: stop.coordinates.lat,
               lng: stop.coordinates.lng,
@@ -66,7 +71,7 @@ export function RouteDetail({
             profiles[variant.id]
           )
         : {},
-    [buses, focusPlate, now, profiles, variant]
+    [buses, focusPlate, now, profiles, routeStops, variant]
   );
   const currentStopId = nextStopOf(focusPlate ? byPlate[focusPlate] : undefined)?.stopId;
   const listRef = useRef<HTMLOListElement>(null);
@@ -191,9 +196,9 @@ export function RouteDetail({
       </div>
 
       <ol ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-        {variant.landmarks.map((stop, index) => {
+        {routeStops.map((stop, index) => {
           const first = index === 0;
-          const last = index === variant.landmarks.length - 1;
+          const last = index === routeStops.length - 1;
           const endpoint = first || last;
           const marks = focusPlate ? marksAtStop(byPlate, index, focusPlate) : [];
           const focused = marks[0]?.mark;
