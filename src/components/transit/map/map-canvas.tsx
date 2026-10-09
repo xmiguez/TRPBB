@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import mapboxgl, { type StyleSpecification } from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
-import { CITY_CENTER, MAPBOX_TOKEN, mapboxStyle } from "@/components/transit/map/constants";
+import { CITY_CENTER, MAPBOX_SATELLITE_STYLE, MAPBOX_TOKEN, mapboxStyle } from "@/components/transit/map/constants";
 import { applyBasemapTheme, basemapLand, loadThemedBasemap } from "@/components/transit/map/helpers";
 import { bindHtmlMarkerZoomPause } from "@/components/transit/map/html-markers";
 import { MapProvider } from "@/components/transit/map/map-context";
@@ -12,19 +12,22 @@ import { cn } from "@/lib/utils";
 
 export function MapCanvas({
   dark,
+  satellite = false,
   className,
   children,
 }: {
   dark: boolean;
+  satellite?: boolean;
   className?: string;
   children: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
-  const styleRef = useRef(mapboxStyle(dark));
+  const styleRef = useRef(mapboxStyle(dark, satellite));
   const [map, setMap] = useState<mapboxgl.Map | null>(null);
   const [styleRevision, setStyleRevision] = useState(0);
   const darkRef = useLatest(dark);
+  const satelliteRef = useLatest(satellite);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -34,28 +37,38 @@ export function MapCanvas({
     let instance: mapboxgl.Map | null = null;
     let stopZoomPause: (() => void) | undefined;
     mapboxgl.accessToken = MAPBOX_TOKEN;
-    container.style.background = basemapLand(darkRef.current);
+    container.style.background = basemapLand(darkRef.current, satelliteRef.current);
 
     const create = async () => {
       let dark = darkRef.current;
-      let style: StyleSpecification | string = mapboxStyle(dark);
-      try {
-        style = await loadThemedBasemap(dark);
-      } catch {
-        // Fall back to the hosted style URL; theme is applied on style.load.
-      }
-      if (cancelled) return;
-      if (darkRef.current !== dark) {
-        dark = darkRef.current;
+      let satellite = satelliteRef.current;
+      let style: StyleSpecification | string = satellite
+        ? MAPBOX_SATELLITE_STYLE
+        : mapboxStyle(dark);
+      if (!satellite) {
         try {
           style = await loadThemedBasemap(dark);
         } catch {
-          style = mapboxStyle(dark);
+          // Fall back to the hosted style URL; theme is applied on style.load.
+        }
+      }
+      if (cancelled) return;
+      if (!satellite && (darkRef.current !== dark || satelliteRef.current)) {
+        dark = darkRef.current;
+        satellite = satelliteRef.current;
+        if (satellite) {
+          style = MAPBOX_SATELLITE_STYLE;
+        } else {
+          try {
+            style = await loadThemedBasemap(dark);
+          } catch {
+            style = mapboxStyle(dark);
+          }
         }
         if (cancelled) return;
       }
 
-      styleRef.current = mapboxStyle(dark);
+      styleRef.current = mapboxStyle(dark, satellite);
       instance = new mapboxgl.Map({
         container,
         style,
@@ -82,7 +95,7 @@ export function MapCanvas({
 
       const reveal = () => {
         if (!instance) return;
-        applyBasemapTheme(instance, darkRef.current);
+        if (!satelliteRef.current) applyBasemapTheme(instance, darkRef.current);
         instance.getCanvas().style.visibility = "visible";
       };
       instance.once("style.load", reveal);
@@ -99,16 +112,16 @@ export function MapCanvas({
       mapRef.current = null;
       setMap(null);
     };
-  }, [darkRef]);
+  }, [darkRef, satelliteRef]);
 
   useEffect(() => {
     const instance = mapRef.current;
     const container = containerRef.current;
-    if (container) container.style.background = basemapLand(dark);
+    if (container) container.style.background = basemapLand(dark, satellite);
     if (!instance) return;
-    const wanted = mapboxStyle(dark);
+    const wanted = mapboxStyle(dark, satellite);
     if (styleRef.current === wanted) {
-      if (instance.isStyleLoaded()) applyBasemapTheme(instance, dark);
+      if (!satellite && instance.isStyleLoaded()) applyBasemapTheme(instance, dark);
       return;
     }
     styleRef.current = wanted;
@@ -116,20 +129,26 @@ export function MapCanvas({
     let cancelled = false;
     const apply = (style: StyleSpecification | string) => {
       if (cancelled || mapRef.current !== instance) return;
-      instance.setStyle(style);
+      instance.setStyle(style, { diff: false });
       instance.once("style.load", () => {
-        applyBasemapTheme(instance, dark);
+        if (!satellite) applyBasemapTheme(instance, dark);
         instance.getCanvas().style.visibility = "visible";
         setStyleRevision((revision) => revision + 1);
       });
     };
+    if (satellite) {
+      apply(MAPBOX_SATELLITE_STYLE);
+      return () => {
+        cancelled = true;
+      };
+    }
     void loadThemedBasemap(dark)
       .then(apply)
       .catch(() => apply(wanted));
     return () => {
       cancelled = true;
     };
-  }, [dark]);
+  }, [dark, map, satellite]);
 
   const handle = useMemo(
     () => (map ? { map, styleRevision } : null),

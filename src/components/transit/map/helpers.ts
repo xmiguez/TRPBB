@@ -226,7 +226,8 @@ export function overlayFeaturesAt(map: MapboxMap, point: PointLike): MapboxGeoJS
 const SNAP_TRANSITION = { duration: 0, delay: 0 };
 const themedStyleCache = new Map<string, StyleSpecification>();
 
-export function basemapLand(dark: boolean) {
+export function basemapLand(dark: boolean, satellite = false) {
+  if (satellite) return "#1b1f1c";
   return dark ? "#0e0e0e" : "#f2f2ea";
 }
 

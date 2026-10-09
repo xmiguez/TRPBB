@@ -22,11 +22,13 @@ function RouteLine({
   positions,
   color,
   dark,
+  satellite = false,
   walk = false,
 }: {
   positions: Coordinates[];
   color: string;
   dark: boolean;
+  satellite?: boolean;
   walk?: boolean;
 }) {
   const map = useMap();
@@ -92,13 +94,14 @@ function RouteLine({
     if (!source) return;
     source.setData(lineData(positions));
     if (!map.getLayer(haloId) || !map.getLayer(lineId)) return;
-    map.setPaintProperty(haloId, "line-color", dark ? "#f4f4f5" : "#ffffff");
-    map.setPaintProperty(haloId, "line-opacity", dark ? 0.22 : 0.45);
+    map.setPaintProperty(haloId, "line-color", "#ffffff");
+    map.setPaintProperty(haloId, "line-width", satellite ? 6 : 4.5);
+    map.setPaintProperty(haloId, "line-opacity", satellite ? 0.9 : dark ? 0.22 : 0.45);
     map.setPaintProperty(lineId, "line-color", stroke);
     map.setPaintProperty(lineId, "line-width", walk ? 3.5 : 2.5);
     map.setPaintProperty(lineId, "line-opacity", walk ? 0.95 : 0.82);
     map.setPaintProperty(lineId, "line-dasharray", walk ? [0.4, 2] : [1, 0]);
-  }, [dark, haloId, lineId, map, positions, sourceId, stroke, styleRevision, walk]);
+  }, [dark, haloId, lineId, map, positions, satellite, sourceId, stroke, styleRevision, walk]);
 
   return null;
 }

@@ -12,7 +12,7 @@ import { describeStatus, serviceStatus, type ServiceStatus } from "@/lib/service
 import { stopsAlongVariant } from "@/lib/map-stops";
 import type { BusLine, LiveBus, LiveBusStatus } from "@/lib/types";
 import { describeHeadway } from "@/lib/learned-speed";
-import { marksAtStop, nextStopOf, progressByPlate } from "@/lib/stop-eta";
+import { marksAtStop, progressByPlate } from "@/lib/stop-eta";
 import { useNow } from "@/lib/use-now";
 import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { cn } from "@/lib/utils";
@@ -73,16 +73,29 @@ export function RouteDetail({
         : {},
     [buses, focusPlate, now, profiles, routeStops, variant]
   );
-  const currentStopId = nextStopOf(focusPlate ? byPlate[focusPlate] : undefined)?.stopId;
+  const currentStopIndex = useMemo(() => {
+    const progress = focusPlate ? byPlate[focusPlate] : undefined;
+    if (!progress) return -1;
+    return progress.findIndex((item) => item.state === "arriving" || item.state === "next");
+  }, [byPlate, focusPlate]);
   const listRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
     const list = listRef.current;
-    if (!list || !currentStopId) return;
-    const row = list.querySelector(`[data-stop="${CSS.escape(currentStopId)}"]`);
+    if (!list || currentStopIndex < 0) return;
+    const row = list.querySelector(`[data-stop-index="${currentStopIndex}"]`);
     if (!(row instanceof HTMLElement)) return;
-    list.scrollTo({ top: Math.max(0, row.offsetTop - list.clientHeight / 3), behavior: "smooth" });
-  }, [currentStopId, focusPlate]);
+    const frame = requestAnimationFrame(() => {
+      const listRect = list.getBoundingClientRect();
+      const rowRect = row.getBoundingClientRect();
+      const top =
+        list.scrollTop +
+        (rowRect.top - listRect.top) -
+        (list.clientHeight - rowRect.height) / 2;
+      list.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [currentStopIndex, focusPlate]);
 
   if (!variant) return null;
   const headway = describeHeadway(profiles[variant.id]);
@@ -191,7 +204,7 @@ export function RouteDetail({
             className="inline-flex items-center gap-1.5 py-1 text-[12px] font-medium text-muted-foreground transition-colors hover:text-foreground md:py-0"
           >
             <Navigation className="size-3.5" />
-            Planificar desde {line.mode === "train" ? "este tren" : "esta micro"}
+            Planificar a bordo
           </button>
         )}
       </div>
@@ -209,6 +222,7 @@ export function RouteDetail({
             <li
               key={`${stop.id}-${index}`}
               data-stop={stop.id}
+              data-stop-index={index}
               className={cn(
                 "flex gap-2.5 text-[12px] leading-snug max-md:text-[13px]",
                 passed

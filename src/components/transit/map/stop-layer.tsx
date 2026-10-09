@@ -43,12 +43,14 @@ export function StopLayer({
   selectedStopId,
   onSelect,
   dark,
+  satellite = false,
 }: {
   variant: RouteVariant | null;
   color: string;
   selectedStopId: string | null;
   onSelect: (stop: MapStop) => void;
   dark: boolean;
+  satellite?: boolean;
 }) {
   const map = useMap();
   const styleRevision = useStyleRevision();
@@ -57,6 +59,7 @@ export function StopLayer({
   const colorRef = useLatest(color);
   const variantRef = useLatest(variant);
   const darkRef = useLatest(dark);
+  const satelliteRef = useLatest(satellite);
   const coarse = useCoarsePointer();
   const coarseRef = useLatest(coarse);
   const stopsById = useRef(new Map<string, MapStop>());
@@ -98,10 +101,12 @@ export function StopLayer({
       const close = zoom >= 16;
       const trainTint = TRAIN_TINT.get(id);
       const tint = trainTint ?? colorRef.current;
+      const onPhoto = satelliteRef.current;
+      const night = darkRef.current && !onPhoto;
       if (trainTint && kind === "context" && !chosen) {
         return {
           radius: close ? 5.5 : 4.5,
-          stroke: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
+          stroke: night ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
           weight: 1.25,
           fill: tint,
           fillOpacity: 0.95,
@@ -110,7 +115,7 @@ export function StopLayer({
       if (chosen) {
         return {
           radius: close ? 9 : 8,
-          stroke: darkRef.current ? "#fafafa" : "#ffffff",
+          stroke: night ? "#fafafa" : "#ffffff",
           weight: 1.5,
           fill: tint,
           fillOpacity: 0.98,
@@ -119,7 +124,7 @@ export function StopLayer({
       if (kind === "endpoint") {
         return {
           radius: close ? 8 : 7,
-          stroke: darkRef.current ? "rgba(10,10,10,0.5)" : "rgba(255,255,255,0.9)",
+          stroke: night ? "rgba(10,10,10,0.5)" : "rgba(255,255,255,0.9)",
           weight: 1.5,
           fill: tint,
           fillOpacity: 0.95,
@@ -128,9 +133,18 @@ export function StopLayer({
       if (kind === "route") {
         return {
           radius: close ? 6.5 : 5.5,
-          stroke: darkRef.current ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
+          stroke: night ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
           weight: 1.25,
           fill: tint,
+          fillOpacity: 0.92,
+        };
+      }
+      if (satelliteRef.current) {
+        return {
+          radius: close ? 4.5 : 3.5,
+          weight: 1,
+          stroke: "rgba(0,0,0,0.55)",
+          fill: "#ffffff",
           fillOpacity: 0.92,
         };
       }
@@ -258,11 +272,11 @@ export function StopLayer({
       if (map.getLayer(STOP_LAYER)) map.removeLayer(STOP_LAYER);
       if (map.getSource(STOP_SOURCE)) map.removeSource(STOP_SOURCE);
     };
-  }, [map, styleRevision, coarseRef, colorRef, darkRef, onSelectRef, selectedStopIdRef, variantRef]);
+  }, [map, styleRevision, coarseRef, colorRef, darkRef, onSelectRef, satelliteRef, selectedStopIdRef, variantRef]);
 
   useEffect(() => {
     syncRef.current();
-  }, [variant, color, selectedStopId, dark, coarse]);
+  }, [variant, color, selectedStopId, dark, satellite, coarse]);
 
   return null;
 }

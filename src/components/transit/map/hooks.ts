@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Map as MapboxMap } from "mapbox-gl";
 import { viewBoxFromMap, type ViewBox } from "@/components/transit/map/helpers";
+import { createLocalStore } from "@/lib/local-store";
 import { useMediaQuery } from "@/lib/use-media-query";
+
+const satelliteStore = createLocalStore("trpbb-map-satellite", false);
+
+export function useSatelliteMap() {
+  return satelliteStore.use();
+}
+
+export function setSatelliteMap(value: boolean) {
+  satelliteStore.set(value);
+}
 
 export function useCoarsePointer() {
   return useMediaQuery("(pointer: coarse)");

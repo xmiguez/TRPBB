@@ -27,8 +27,7 @@ const SHOWN_ARRIVALS = 3;
 type StopPanelProps = {
   stop: MapStop;
   onClose: () => void;
-  onSelectLine: (lineId: string, variantId: string) => void;
-  onPlanFromBus?: (bus: LiveBus) => void;
+  onSelectLine: (lineId: string, variantId: string, plate?: string) => void;
   live?: StopBuses;
 };
 
@@ -115,7 +114,7 @@ function StationPanel({ stop, onClose }: { stop: MapStop; onClose: () => void })
   );
 }
 
-function BusStopPanel({ stop, onClose, onSelectLine, onPlanFromBus, live: liveProp }: StopPanelProps) {
+function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanelProps) {
   const lines = stop.lines;
   const [watched, setWatched] = useState<ReadonlySet<string>>(() => new Set());
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
@@ -248,9 +247,7 @@ function BusStopPanel({ stop, onClose, onSelectLine, onPlanFromBus, live: livePr
               ? "Buscando micros…"
               : live.status === "error"
                 ? "Sin posición en vivo"
-                : `${listedLines.length} ${listedLines.length === 1 ? "recorrido" : "recorridos"}${
-                    onPlanFromBus ? " · toca una patente para planificar" : ""
-                  }`}
+                : `${listedLines.length} ${listedLines.length === 1 ? "recorrido" : "recorridos"} · toca una patente para seguirla`}
           </p>
         </div>
         {reportsAvailable() && (
@@ -315,7 +312,7 @@ function BusStopPanel({ stop, onClose, onSelectLine, onPlanFromBus, live: livePr
                           (item) => item.plate === arrival.plate
                         );
                         const label = `${arrival.plate} · ${formatEta(arrival.seconds)}`;
-                        if (!onPlanFromBus || !liveBus) {
+                        if (!liveBus) {
                           return (
                             <span
                               key={arrival.plate}
@@ -330,15 +327,9 @@ function BusStopPanel({ stop, onClose, onSelectLine, onPlanFromBus, live: livePr
                             key={arrival.plate}
                             type="button"
                             onClick={() =>
-                              onPlanFromBus({
-                                ...liveBus,
-                                code: liveBus.code ?? line.code,
-                                color: liveBus.color ?? line.color,
-                                lineId: liveBus.lineId ?? `line-${line.code}`,
-                                direction: liveBus.direction ?? line.direction,
-                              })
+                              onSelectLine(`line-${line.code}`, line.serviceId, arrival.plate)
                             }
-                            aria-label={`Planificar desde ${arrival.plate}`}
+                            aria-label={`Ver ${arrival.plate} y su recorrido`}
                             className="rounded-md bg-foreground px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-background transition-opacity hover:opacity-80"
                           >
                             {label}

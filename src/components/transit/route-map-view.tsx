@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Map as MapboxMap } from "mapbox-gl";
-import { Bus, LocateFixed, X } from "lucide-react";
+import { Bus, LocateFixed, Satellite, X } from "lucide-react";
 import { WeatherChip } from "@/components/transit/weather-chip";
 import { LiveBusLayer } from "@/components/transit/map/bus-layer";
 import { MapCanvas } from "@/components/transit/map/map-canvas";
 import { placeFromLatLng, placeFromVehicle, readableRouteColor } from "@/components/transit/map/helpers";
-import { useCoarsePointer, useDarkMap } from "@/components/transit/map/hooks";
+import { setSatelliteMap, useCoarsePointer, useDarkMap, useSatelliteMap } from "@/components/transit/map/hooks";
 import { pinIcon } from "@/components/transit/map/icons";
 import { HtmlMarker } from "@/components/transit/map/html-marker";
 import {
@@ -97,6 +97,7 @@ export function RouteMapView({
   onStopOpen,
 }: RouteMapViewProps) {
   const darkMap = useDarkMap();
+  const satellite = useSatelliteMap();
   const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
   const [showAllBuses, setShowAllBuses] = useState(false);
   const fleet = useAllLiveBuses(showAllBuses);
@@ -398,7 +399,7 @@ export function RouteMapView({
     <div
       className="relative h-full w-full overflow-hidden bg-[#f2f2ea] dark:bg-[#0e0e0e]"
     >
-      <MapCanvas dark={darkMap} className="h-full w-full">
+      <MapCanvas dark={darkMap} satellite={satellite} className="h-full w-full">
         <BusScale />
         <MapFrame
           positions={tripFit.length ? tripFit : positions}
@@ -431,14 +432,14 @@ export function RouteMapView({
           fleetMode={fleetMode}
           labelWithLine={Boolean(selectedStop)}
           color={color}
-          dark={darkMap}
+          dark={darkMap || satellite}
           focusPlate={focusPlate}
           picking={Boolean(pickTarget)}
           onOpen={openBusRoute}
           onPlanFrom={onPlanFromVehicle ? planFromVehicle : undefined}
         />
         {tripLines.length === 0 && positions.length > 1 && (
-          <MemoRouteLine positions={positions} color={color} dark={darkMap} />
+          <MemoRouteLine positions={positions} color={color} dark={darkMap} satellite={satellite} />
         )}
         {tripLines.map((path, index) => (
           <MemoRouteLine
@@ -446,6 +447,7 @@ export function RouteMapView({
             positions={path.positions}
             color={path.color}
             dark={darkMap}
+            satellite={satellite}
             walk={path.walk}
           />
         ))}
@@ -464,6 +466,7 @@ export function RouteMapView({
           selectedStopId={selectedStop?.id ?? null}
           onSelect={chooseStop}
           dark={darkMap}
+          satellite={satellite}
         />
         <UserLocationLayer location={userLocation} />
       </MapCanvas>
@@ -559,12 +562,11 @@ export function RouteMapView({
             parkedStop.current = null;
             setSelectedStop(null);
           }}
-          onSelectLine={(lineId, variantId) => {
+          onSelectLine={(lineId, variantId, plate) => {
             parkedStop.current = selectedStop;
             setSelectedStop(null);
-            onSelectLine?.(lineId, variantId);
+            onSelectLine?.(lineId, variantId, plate);
           }}
-          onPlanFromBus={onPlanFromVehicle ? planFromVehicle : undefined}
         />
       )}
 
@@ -613,6 +615,20 @@ export function RouteMapView({
               loadingAll && "scale-90 animate-pulse motion-reduce:animate-none"
             )}
           />
+        </Button>
+        <Button
+          type="button"
+          variant={satellite ? "default" : "outline"}
+          size="icon"
+          aria-label={satellite ? "Ver mapa" : "Ver vista satelital"}
+          aria-pressed={satellite}
+          onClick={() => setSatelliteMap(!satellite)}
+          className={cn(
+            "size-10 rounded-full border-border/40 shadow-none backdrop-blur-xl md:size-8",
+            !satellite && "bg-background/70"
+          )}
+        >
+          <Satellite className="size-5 md:size-4" />
         </Button>
         <Button
           type="button"
