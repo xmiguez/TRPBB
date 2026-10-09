@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAP_POINT_LABEL,
+  placeFromGps,
   placeFromLatLng,
   placeFromVehicle,
   visibleCenterShift,
@@ -23,6 +24,17 @@ describe("placeFromLatLng", () => {
     const stop = MAP_STOPS[0];
     const place = placeFromLatLng(stop.lat, stop.lng, stop);
     expect(place).toMatchObject({ id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng });
+  });
+});
+
+describe("placeFromGps", () => {
+  it("labels the current fix as Mi ubicación", () => {
+    expect(placeFromGps({ lat: -36.82712, lng: -73.05034 })).toMatchObject({
+      id: "geo:-36.82712,-73.05034",
+      label: "Mi ubicación",
+      lat: -36.82712,
+      lng: -73.05034,
+    });
   });
 });
 

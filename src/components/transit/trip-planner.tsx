@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpDown, ChevronRight, Flag, Loader2, LocateFixed, MousePointer2, Navigation, Share2 } from "lucide-react";
+import { placeFromGps } from "@/components/transit/map/helpers";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
 import {
@@ -159,12 +160,7 @@ export function TripPlanner({
     setLocationError(null);
     acquireFix()
       .then((fix) => {
-        onOrigin({
-          id: `geo:${fix.lat.toFixed(5)},${fix.lng.toFixed(5)}`,
-          label: "Mi ubicación",
-          lat: fix.lat,
-          lng: fix.lng,
-        });
+        onOrigin(placeFromGps(fix));
       })
       .catch(() => setLocationError("No se pudo usar tu ubicación."))
       .finally(() => setLocating(false));

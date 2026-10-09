@@ -40,8 +40,8 @@ type RouteMapProps = {
   onPickPlace?: (place: TripPlace) => void;
   onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
-  onHoldPlace?: (place: TripPlace) => void;
-  holdHint?: "origin" | "destination" | null;
+  onHoldPlace?: (place: TripPlace, here?: { lat: number; lng: number } | null) => void;
+  holdHint?: boolean;
   cameraToken?: string;
   /** Keep the current view; used while a guided trip is in progress. */
   freezeView?: boolean;

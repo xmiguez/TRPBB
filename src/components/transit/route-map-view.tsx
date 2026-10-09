@@ -58,8 +58,8 @@ type RouteMapViewProps = {
   onPickPlace?: (place: TripPlace) => void;
   onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
-  onHoldPlace?: (place: TripPlace) => void;
-  holdHint?: "origin" | "destination" | null;
+  onHoldPlace?: (place: TripPlace, here?: { lat: number; lng: number } | null) => void;
+  holdHint?: boolean;
   cameraToken?: string;
   freezeView?: boolean;
   focusPlate?: string | null;
@@ -87,7 +87,7 @@ export function RouteMapView({
   onPlanFromVehicle,
   onCancelPick,
   onHoldPlace,
-  holdHint = null,
+  holdHint = false,
   cameraToken = "city",
   freezeView = false,
   focusPlate = null,
@@ -289,9 +289,11 @@ export function RouteMapView({
   const handleHold = useCallback(
     (lat: number, lng: number) => {
       if (!onHoldPlace || pickIsBlocked()) return;
-      onHoldPlace(placeFromLatLng(lat, lng));
+      parkedStop.current = null;
+      setSelectedStop(null);
+      onHoldPlace(placeFromLatLng(lat, lng), userLocation);
     },
-    [onHoldPlace]
+    [onHoldPlace, userLocation]
   );
   const confirmPickAtCenter = useCallback(() => {
     if (pickIsBlocked()) return;
@@ -414,7 +416,7 @@ export function RouteMapView({
         />
         <BindMap mapRef={mapRef} />
         <MapBackgroundClick onClick={handleMapClick} />
-        <MapHold enabled={Boolean(onHoldPlace) && !pickTarget} onHold={handleHold} />
+        <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
         <FocusUser
           location={userLocation}
           follow={tracking && followUser}
@@ -530,8 +532,7 @@ export function RouteMapView({
             {mapStatus && <span className="text-foreground">{mapStatus}</span>}
             {holdHint && (
               <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
-                Mantén pulsado para marcar{" "}
-                {holdHint === "origin" ? "Desde (A)" : "Hasta (B)"}
+                Mantén pulsado para ir a este punto
               </span>
             )}
           </span>

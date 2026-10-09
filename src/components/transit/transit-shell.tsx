@@ -20,7 +20,8 @@ import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripGuide, type GuidedTrip } from "@/components/transit/trip-guide";
 import { TripPlanner } from "@/components/transit/trip-planner";
-import { placeFromVehicle } from "@/components/transit/map/helpers";
+import { placeFromGps, placeFromVehicle } from "@/components/transit/map/helpers";
+import { acquireFix } from "@/lib/geolocation";
 import { findStop, type MapStop } from "@/lib/map-stops";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
@@ -124,6 +125,7 @@ export function TransitShell() {
 
   const guidedRef = useRef(guided);
   guidedRef.current = guided;
+  const gpsOriginSeq = useRef(0);
 
   const handleTripSelect = useCallback((plan: TripPlan | null, focusMap?: boolean) => {
     if (guidedRef.current) return;
@@ -386,6 +388,32 @@ export function TransitShell() {
     setPanelOpen(false);
   };
 
+  const startPlanToHeldPlace = (place: TripPlace, here?: { lat: number; lng: number } | null) => {
+    if (guidedRef.current) return;
+    const request = ++gpsOriginSeq.current;
+    setDestination(place);
+    setTrip(null);
+    setGuided(null);
+    setMode("plan");
+    setNearbyOpen(false);
+    setFocusedPlate(null);
+    setSelectedLineId(null);
+    setSelectedVariantId(null);
+    setPickTarget(null);
+    setPanelOpen(true);
+    if (here && Number.isFinite(here.lat) && Number.isFinite(here.lng)) {
+      setOrigin(placeFromGps(here));
+      return;
+    }
+    setOrigin(null);
+    acquireFix({ timeoutMs: 8_000, maximumAge: 15_000 })
+      .then((fix) => {
+        if (request !== gpsOriginSeq.current || guidedRef.current) return;
+        setOrigin(placeFromGps(fix));
+      })
+      .catch(() => undefined);
+  };
+
   const handleSelectLine = (lineId: string, variantId?: string, plate?: string) => {
     if (lineId === selectedLineId && !variantId) {
       startTransition(() => {
@@ -470,25 +498,8 @@ export function TransitShell() {
             }
             setPanelOpen(true);
           }}
-          onHoldPlace={
-            !guided && mode === "plan"
-              ? (place) => {
-                  if (!origin) {
-                    setOrigin(place);
-                    if (!destination) {
-                      setPickTarget("destination");
-                      setPanelOpen(false);
-                      return;
-                    }
-                  } else {
-                    setDestination(place);
-                  }
-                  setPickTarget(null);
-                  setPanelOpen(true);
-                }
-              : undefined
-          }
-          holdHint={guided || mode !== "plan" ? null : !origin ? "origin" : !destination ? "destination" : null}
+          onHoldPlace={guided ? undefined : startPlanToHeldPlace}
+          holdHint={!guided && !destination}
           liveOffline={live.offline}
           focusPlate={guided ? trackedPlate : focusedPlate}
           stopRequest={stopRequest}

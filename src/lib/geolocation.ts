@@ -28,8 +28,9 @@ export function mergeFix(previous: Fix | null, next: Fix): Fix {
 const GOOD_ENOUGH_M = 40;
 
 /** Waits briefly for a fix that is accurate enough, settling for the best one seen. */
-export function acquireFix(options: { timeoutMs?: number } = {}): Promise<Fix> {
+export function acquireFix(options: { timeoutMs?: number; maximumAge?: number } = {}): Promise<Fix> {
   const timeoutMs = options.timeoutMs ?? 10_000;
+  const maximumAge = options.maximumAge ?? 0;
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
       reject(new Error("unsupported"));
@@ -60,7 +61,7 @@ export function acquireFix(options: { timeoutMs?: number } = {}): Promise<Fix> {
         if (best.accuracy <= GOOD_ENOUGH_M) finish();
       },
       (error) => finish(error),
-      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge }
     );
     timer = window.setTimeout(() => finish(), timeoutMs);
   });
