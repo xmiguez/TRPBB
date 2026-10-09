@@ -201,6 +201,7 @@ export function RouteMapView({
     (bus: LiveBus) => {
       if (pickTarget && onPickPlace) {
         suppressNextPick();
+        parkedStop.current = null;
         onPickPlace(
           placeFromVehicle(bus, {
             serviceId: variant?.id,
@@ -231,7 +232,7 @@ export function RouteMapView({
   const planFromVehicle = useCallback(
     (bus: LiveBus) => {
       suppressNextPick();
-      parkedStop.current = null;
+      if (selectedStop) parkedStop.current = selectedStop;
       setSelectedStop(null);
       onPlanFromVehicle?.(
         placeFromVehicle(bus, {
@@ -240,12 +241,25 @@ export function RouteMapView({
         })
       );
     },
-    [line?.code, onPlanFromVehicle, suppressNextPick, variant?.id]
+    [line?.code, onPlanFromVehicle, selectedStop, suppressNextPick, variant?.id]
   );
+
+  const cancelPick = useCallback(() => {
+    const parked = parkedStop.current;
+    parkedStop.current = null;
+    if (parked) {
+      skipMapClear.current = true;
+      setSelectedStop(parked);
+      setResumeNonce((nonce) => nonce + 1);
+      onStopOpen?.();
+    }
+    onCancelPick?.();
+  }, [onCancelPick, onStopOpen]);
 
   const chooseStop = useCallback((stop: MapStop) => {
     if (pickIsBlocked()) return;
     if (pickTarget && onPickPlace) {
+      parkedStop.current = null;
       onPickPlace(placeFromLatLng(stop.lat, stop.lng, stop));
       return;
     }
@@ -262,6 +276,7 @@ export function RouteMapView({
       }
       if (pickTarget && onPickPlace) {
         if (coarsePointer) return;
+        parkedStop.current = null;
         onPickPlace(placeFromLatLng(event.lat, event.lng));
         return;
       }
@@ -412,6 +427,7 @@ export function RouteMapView({
           line={line}
           variant={variant}
           fleetMode={fleetMode}
+          labelWithLine={Boolean(selectedStop)}
           color={color}
           dark={darkMap}
           focusPlate={focusPlate}
@@ -499,7 +515,7 @@ export function RouteMapView({
                     "h-10 min-h-10 touch-manipulation rounded-full",
                     coarsePointer ? "px-4" : "flex-1"
                   )}
-                  onClick={() => onCancelPick?.()}
+                  onClick={cancelPick}
                 >
                   Cancelar
                 </Button>

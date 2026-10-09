@@ -177,6 +177,7 @@ export function RouteDetail({
           status={liveStatus}
           buses={focusPlate ? trackedBuses : buses}
           closed={status.state === "closed"}
+          train={line.mode === "train"}
           focusPlate={focusPlate}
           onFocusPlate={onFocusPlate}
         />
@@ -323,17 +324,20 @@ function LiveBuses({
   status,
   buses,
   closed,
+  train = false,
   focusPlate,
   onFocusPlate,
 }: {
   status: LiveBusStatus;
   buses: LiveBus[];
   closed: boolean;
+  train?: boolean;
   focusPlate: string | null;
   onFocusPlate?: (plate: string | null) => void;
 }) {
+  const vehicle = train ? "trenes" : "micros";
   if (status === "loading") {
-    return <p className="text-[11px] text-muted-foreground">Buscando micros…</p>;
+    return <p className="text-[11px] text-muted-foreground">Buscando {vehicle}…</p>;
   }
   if (status === "error") {
     return (
@@ -343,7 +347,11 @@ function LiveBuses({
   if (status === "live" && buses.length === 0) {
     return (
       <p className="text-[11px] text-muted-foreground">
-        {closed ? "Sin micros: la línea no está en horario." : "Ningún micro reportando."}
+        {closed
+          ? `Sin ${vehicle}: la línea no está en horario.`
+          : train
+            ? "Ningún tren en servicio."
+            : "Ningún micro reportando."}
       </p>
     );
   }

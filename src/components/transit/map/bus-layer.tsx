@@ -24,6 +24,7 @@ export function LiveBusLayer({
   line,
   variant,
   fleetMode,
+  labelWithLine = false,
   color,
   dark,
   focusPlate,
@@ -35,6 +36,8 @@ export function LiveBusLayer({
   line: BusLine | null;
   variant: RouteVariant | null;
   fleetMode: boolean;
+  /** When several lines are on screen (a stop), label markers with the line code. */
+  labelWithLine?: boolean;
   color: string;
   dark: boolean;
   focusPlate: string | null;
@@ -44,17 +47,22 @@ export function LiveBusLayer({
 }) {
   const map = useMap();
   const zoomingRef = useRef(false);
+  const variantDirection = variant?.id.endsWith("-R") ? "R" : variant ? "I" : null;
+  const routedBuses = useMemo(() => {
+    if (fleetMode || labelWithLine || !variantDirection) return buses;
+    return buses.filter((bus) => bus.direction === variantDirection);
+  }, [buses, fleetMode, labelWithLine, variantDirection]);
   const serviceIds = useMemo(() => {
     const ids = new Set<string>();
     if (variant) ids.add(variant.id);
-    for (const bus of buses) {
+    for (const bus of routedBuses) {
       const id = serviceIdOf(bus);
       if (id) ids.add(id);
     }
     return [...ids];
-  }, [buses, variant]);
+  }, [routedBuses, variant]);
   const profiles = useSpeedProfiles(serviceIds);
-  const predictedBuses = usePredictedBuses(buses, line, variant, profiles);
+  const predictedBuses = usePredictedBuses(routedBuses, line, variant, profiles);
   const view = useViewport(map, zoomingRef);
   const focusedBus = focusPlate
     ? (predictedBuses.find((bus) => bus.plate === focusPlate) ?? null)
@@ -77,6 +85,7 @@ export function LiveBusLayer({
           key={bus.plate}
           bus={bus}
           fleetMode={fleetMode}
+          labelWithLine={labelWithLine}
           color={readableRouteColor(bus.color ?? color, dark)}
           lineCode={line?.code}
           lineOperator={line?.operator}
@@ -93,6 +102,7 @@ export function LiveBusLayer({
 const LiveBusMarker = memo(function LiveBusMarker({
   bus,
   fleetMode,
+  labelWithLine,
   color,
   lineCode,
   lineOperator,
@@ -103,6 +113,7 @@ const LiveBusMarker = memo(function LiveBusMarker({
 }: {
   bus: PredictedBus;
   fleetMode: boolean;
+  labelWithLine: boolean;
   color: string;
   lineCode?: string;
   lineOperator?: string;
@@ -130,8 +141,8 @@ const LiveBusMarker = memo(function LiveBusMarker({
     }
     return fleetMode
       ? fleetBusIcon({ plate, code, color: busColor })
-      : busMarkerIcon(plate, bearing, color, code ?? lineCode);
-  }, [bearing, busColor, code, color, estimated, fleetMode, plate]);
+      : busMarkerIcon(plate, bearing, color, labelWithLine ? code ?? lineCode : undefined);
+  }, [bearing, busColor, code, color, estimated, fleetMode, labelWithLine, lineCode, plate]);
 
   useEffect(() => {
     const el = document.createElement("div");

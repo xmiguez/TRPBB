@@ -190,10 +190,10 @@ export function TransitShell() {
     trains.length > 0
       ? trains.filter((train) => !liveDirection || train.direction === liveDirection)
       : live.buses;
+  const variantBuses = liveBuses.filter((bus) => bus.direction === liveDirection);
   const visibleBuses = focusedPlate
     ? liveBuses.filter((bus) => bus.plate === focusedPlate)
-    : liveBuses;
-  const variantBuses = liveBuses.filter((bus) => bus.direction === liveDirection);
+    : variantBuses;
   const walkSegments = useMemo(() => {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
     const first = activeTrip.legs[0];
@@ -419,7 +419,7 @@ export function TransitShell() {
         <RouteMap
           line={mapLine}
           variant={mapVariant}
-          buses={liveBuses}
+          buses={visibleBuses}
           tripPaths={tripPaths}
           tripPins={tripPins}
           onSelectLine={guided ? undefined : handleSelectLine}
@@ -458,7 +458,16 @@ export function TransitShell() {
             setPanelOpen(true);
           }}
           onCancelPick={() => {
+            const abortVehicle =
+              (origin?.kind === "bus" || origin?.kind === "train") && !destination;
             setPickTarget(null);
+            if (abortVehicle) {
+              setOrigin(null);
+              setTrip(null);
+              setMode("lines");
+              setPanelOpen(false);
+              return;
+            }
             setPanelOpen(true);
           }}
           onHoldPlace={
@@ -728,7 +737,7 @@ export function TransitShell() {
                     });
                   }}
                   buses={variantBuses}
-                  liveStatus={live.status}
+                  liveStatus={selectedLine.mode === "train" ? "live" : live.status}
                   focusPlate={focusedPlate}
                   onFocusPlate={setFocusedPlate}
                   onPlanFrom={(bus: LiveBus) =>

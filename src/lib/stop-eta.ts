@@ -2,10 +2,13 @@ import { isPathStop, orderedStopsOfService, visitsOfStop, type MapStop, type Sto
 import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
 import { busEtaSeconds, metersUntilBoard, type TripLeg, type TripPlan } from "@/lib/plan-trip";
 import { locateOnPath, projectedOnPath } from "@/lib/predict-bus";
+import { isTrainService, trainServices } from "@/lib/scheduled-trains";
 import { pathIndexForService } from "@/lib/service-paths";
 import type { LiveBus } from "@/lib/types";
 
 const DEFAULT_BUS_MPS = 5.5;
+/** Same cruise used to time a Biotren when the timetable stretch is unknown. */
+const DEFAULT_TRAIN_MPS = 9;
 const ON_PATH_M = 180;
 const ON_STOP_PATH_M = 30;
 /**
@@ -200,7 +203,10 @@ export function progressAtStops(
   const located = projectedOnPath(path, bus, now, profile);
   if (located.dist > maxOffPath) return null;
 
-  const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
+  const speed = approachSpeed(
+    profile,
+    isTrainService(serviceId) ? DEFAULT_TRAIN_MPS : DEFAULT_BUS_MPS
+  );
   let minAlong = 0;
   const items: StopProgress[] = stops.map((stop) => {
     const atStop = locateOnPath(path, stop, Math.max(0, minAlong - 80));
@@ -281,11 +287,23 @@ export type LiveRideProgress = {
 
 const ABOARD_OFF_PATH_M = 400;
 
+/** Biotren stations live on the line geometry, not in the bus stop index. */
+function trainStopsOf(serviceId: string): MapStop[] {
+  const train = trainServices().find((item) => item.id === serviceId);
+  if (!train) return [];
+  return train.stations.map((station) => ({
+    id: station.id,
+    name: station.name,
+    lat: station.coordinates.lat,
+    lng: station.coordinates.lng,
+    lines: [],
+  }));
+}
+
 export function liveLegStops(leg: TripLeg) {
-  return orderedStopsOfService(leg.serviceId).slice(
-    leg.boardIndex,
-    leg.boardIndex + leg.stopCount + 1
-  );
+  const stops = orderedStopsOfService(leg.serviceId);
+  const sequence = stops.length > 0 ? stops : trainStopsOf(leg.serviceId);
+  return sequence.slice(leg.boardIndex, leg.boardIndex + leg.stopCount + 1);
 }
 
 /** Stop-by-stop progress of one ride, using the vehicle (or the traveller) on the route. */
