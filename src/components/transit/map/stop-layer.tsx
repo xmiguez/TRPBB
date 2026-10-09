@@ -6,7 +6,7 @@ import { STOP_LAYER, STOP_SOURCE } from "@/components/transit/map/constants";
 import { useCoarsePointer } from "@/components/transit/map/hooks";
 import { useMap, useStyleRevision } from "@/components/transit/map/map-context";
 import { mapHasStyle } from "@/components/transit/map/helpers";
-import { MAP_STOPS, OSM_STOPS, stopsForService, type MapStop } from "@/lib/map-stops";
+import { stopsForService, stopsInBounds, type MapStop } from "@/lib/map-stops";
 import { BUS_LINES } from "@/lib/routes";
 import type { RouteVariant } from "@/lib/types";
 import { useLatest } from "@/lib/use-latest";
@@ -179,9 +179,12 @@ export function StopLayer({
       }
 
       if (zoom >= CONTEXT_ZOOM) {
-        for (const stop of [...MAP_STOPS, ...OSM_STOPS, ...TRAIN_STATIONS]) {
+        for (const stop of stopsInBounds(south, west, north, east)) {
           if (wanted.has(stop.id)) continue;
-          if (!inView(stop)) continue;
+          wanted.set(stop.id, { stop, kind: "context" });
+        }
+        for (const stop of TRAIN_STATIONS) {
+          if (wanted.has(stop.id) || !inView(stop)) continue;
           wanted.set(stop.id, { stop, kind: "context" });
         }
       }

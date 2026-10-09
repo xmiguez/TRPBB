@@ -149,7 +149,7 @@ export function RouteMapView({
   }
   const stopLines = selectedStop?.lines ?? [];
   const stopLive = useStopBuses(stopLines);
-  const stopNow = useNow(1_000);
+  const stopNow = useNow(selectedStop ? 1_000 : 0);
   const stopProfiles = useSpeedProfiles(stopLines.map((item) => item.serviceId));
   const stopBuses = useMemo(() => {
     if (!variant || buses.length === 0) return stopLive.buses;

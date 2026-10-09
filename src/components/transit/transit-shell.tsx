@@ -186,7 +186,7 @@ export function TransitShell() {
       ? null
       : tripLive.code
     : (hasLiveFeed(selectedLine) ? selectedLine?.code : null) ?? null;
-  const live = useLiveBuses(liveRoute, liveRoute ? "both" : null);
+  const live = useLiveBuses(liveRoute, liveRoute ? liveDirection ?? "I" : null);
   const trains = useScheduledTrains(mapLine?.mode === "train" ? mapLine : null);
   const liveBuses =
     trains.length > 0

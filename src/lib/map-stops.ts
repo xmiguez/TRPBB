@@ -89,7 +89,66 @@ export function isPathStop(stopId: string) {
   return stopId in OSM_SERVICES;
 }
 
-const stopById = new Map([...MAP_STOPS, ...OSM_STOPS].map((stop) => [stop.id, stop]));
+const ALL_STOPS = [...MAP_STOPS, ...OSM_STOPS];
+const stopById = new Map(ALL_STOPS.map((stop) => [stop.id, stop]));
+
+/** ~1.1 km cells so map pans and nearby searches skip the rest of the city. */
+const GRID_DEG = 0.01;
+
+function gridKey(lat: number, lng: number) {
+  return `${Math.floor(lat / GRID_DEG)}:${Math.floor(lng / GRID_DEG)}`;
+}
+
+function buildStopGrid(stops: MapStop[]) {
+  const grid = new Map<string, MapStop[]>();
+  for (const stop of stops) {
+    const key = gridKey(stop.lat, stop.lng);
+    const cell = grid.get(key);
+    if (cell) cell.push(stop);
+    else grid.set(key, [stop]);
+  }
+  return grid;
+}
+
+function queryStopGrid(
+  grid: Map<string, MapStop[]>,
+  south: number,
+  west: number,
+  north: number,
+  east: number
+) {
+  const found: MapStop[] = [];
+  const minLat = Math.floor(south / GRID_DEG);
+  const maxLat = Math.floor(north / GRID_DEG);
+  const minLng = Math.floor(west / GRID_DEG);
+  const maxLng = Math.floor(east / GRID_DEG);
+  for (let latCell = minLat; latCell <= maxLat; latCell += 1) {
+    for (let lngCell = minLng; lngCell <= maxLng; lngCell += 1) {
+      const cell = grid.get(`${latCell}:${lngCell}`);
+      if (!cell) continue;
+      for (const stop of cell) {
+        if (stop.lat >= south && stop.lat <= north && stop.lng >= west && stop.lng <= east) {
+          found.push(stop);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+function spanForMeters(lat: number, meters: number) {
+  const dLat = meters / 111_320;
+  const dLng = meters / (111_320 * Math.max(0.2, Math.cos((lat * Math.PI) / 180)));
+  return { dLat, dLng };
+}
+
+const allStopGrid = buildStopGrid(ALL_STOPS);
+const mapStopGrid = buildStopGrid(MAP_STOPS);
+
+/** Stops (GTFS + OSM) that fall inside a map view, without scanning the whole city. */
+export function stopsInBounds(south: number, west: number, north: number, east: number) {
+  return queryStopGrid(allStopGrid, south, west, north, east);
+}
 
 export function findStop(stopId: string) {
   return stopById.get(stopId);
@@ -167,8 +226,9 @@ export type NearbyStop = { stop: MapStop; meters: number };
 
 /** Stops with at least one service around a point, closest first. */
 export function nearbyStops(lat: number, lng: number, limit = 6, maxMeters = 600): NearbyStop[] {
+  const { dLat, dLng } = spanForMeters(lat, maxMeters);
   const found: NearbyStop[] = [];
-  for (const stop of [...MAP_STOPS, ...OSM_STOPS]) {
+  for (const stop of queryStopGrid(allStopGrid, lat - dLat, lng - dLng, lat + dLat, lng + dLng)) {
     if (stop.lines.length === 0) continue;
     const meters = metersBetween(lat, lng, stop.lat, stop.lng);
     if (meters <= maxMeters) found.push({ stop, meters: Math.round(meters) });
@@ -177,9 +237,10 @@ export function nearbyStops(lat: number, lng: number, limit = 6, maxMeters = 600
 }
 
 export function nearestStop(lat: number, lng: number, maxMeters = 80) {
+  const { dLat, dLng } = spanForMeters(lat, maxMeters);
   let best: MapStop | undefined;
   let bestDistance = maxMeters;
-  for (const stop of MAP_STOPS) {
+  for (const stop of queryStopGrid(mapStopGrid, lat - dLat, lng - dLng, lat + dLat, lng + dLng)) {
     const distance = metersBetween(lat, lng, stop.lat, stop.lng);
     if (distance <= bestDistance) {
       best = stop;

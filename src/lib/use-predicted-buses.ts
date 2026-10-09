@@ -3,64 +3,37 @@
 import { useEffect, useRef, useState } from "react";
 import type { BusLine, LiveBus, RouteVariant } from "@/lib/types";
 import type { SpeedProfile } from "@/lib/learned-speed";
-import { BUS_LINES } from "@/lib/routes";
 import { serviceIdOf } from "@/lib/fleet-history";
 import {
-  buildPathIndex,
   estimateSpeed,
   predictBus,
   type BusMotion,
-  type PathIndex,
   type PredictedBus,
 } from "@/lib/predict-bus";
-
-const pathsByKey = new Map<string, PathIndex>();
-
-function warmPaths() {
-  if (pathsByKey.size > 0) return;
-  for (const source of BUS_LINES) {
-    for (const variant of source.variants) {
-      const direction = variant.id.endsWith("-R") ? "R" : "I";
-      const index = buildPathIndex(variant.path);
-      if (!index) continue;
-      pathsByKey.set(`${source.id}|${direction}`, index);
-      pathsByKey.set(`${source.code}|${direction}`, index);
-    }
-  }
-}
-
-function rememberPath(key: string, points: { lat: number; lng: number }[]) {
-  const existing = pathsByKey.get(key);
-  if (existing) return existing;
-  const index = buildPathIndex(points);
-  if (index) pathsByKey.set(key, index);
-  return index;
-}
+import { pathIndexForService } from "@/lib/service-paths";
 
 function pathFor(bus: LiveBus, line: BusLine | null, variant: RouteVariant | null) {
-  warmPaths();
   if (variant && line) {
     const direction = variant.id.endsWith("-R") ? "R" : "I";
     const sameLine =
       (!bus.code || bus.code === line.code) && (!bus.lineId || bus.lineId === line.id);
     if (sameLine && direction === bus.direction) {
-      const indexed = rememberPath(`${line.id}|${direction}`, variant.path);
-      if (indexed) return indexed;
+      return pathIndexForService(variant.id);
     }
   }
 
-  const keys = [
-    bus.lineId ? `${bus.lineId}|${bus.direction}` : null,
-    bus.code ? `${bus.code}|${bus.direction}` : null,
-    line ? `${line.id}|${bus.direction}` : null,
-    line ? `${line.code}|${bus.direction}` : null,
-  ].filter((key): key is string => Boolean(key));
-
-  for (const key of keys) {
-    const cached = pathsByKey.get(key);
-    if (cached) return cached;
+  const fromBus = serviceIdOf(bus);
+  if (fromBus) {
+    const indexed = pathIndexForService(fromBus);
+    if (indexed) return indexed;
   }
-  return null;
+
+  if (!line) return null;
+  const match =
+    line.variants.find((item) =>
+      bus.direction === "R" ? item.id.endsWith("-R") : !item.id.endsWith("-R")
+    ) ?? line.variants[0];
+  return match ? pathIndexForService(match.id) : null;
 }
 
 function profileFor(
@@ -125,10 +98,11 @@ export function usePredictedBuses(
       for (const plate of [...motion.current.keys()]) {
         if (!seen.has(plate)) motion.current.delete(plate);
       }
-      setPredicted(next);
+      setPredicted((previous) => (previous.length === 0 && next.length === 0 ? previous : next));
     };
 
     project();
+    if (buses.length === 0) return;
     const timer = window.setInterval(project, buses.length > 40 ? 1000 : 500);
     return () => window.clearInterval(timer);
   }, [buses, line, profiles, variant]);

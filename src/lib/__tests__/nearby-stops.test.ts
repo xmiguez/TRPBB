@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAP_STOPS, nearbyStops } from "../map-stops";
+import { MAP_STOPS, nearbyStops, stopsInBounds } from "../map-stops";
 
 describe("nearbyStops", () => {
   const anchor = MAP_STOPS.find((stop) => stop.lines.length > 0)!;
@@ -17,5 +17,18 @@ describe("nearbyStops", () => {
 
   it("finds nothing far from the network", () => {
     expect(nearbyStops(-33.45, -70.66)).toEqual([]);
+  });
+});
+
+describe("stopsInBounds", () => {
+  it("returns the anchor stop when the box covers it", () => {
+    const anchor = MAP_STOPS.find((stop) => stop.lines.length > 0)!;
+    const found = stopsInBounds(
+      anchor.lat - 0.002,
+      anchor.lng - 0.002,
+      anchor.lat + 0.002,
+      anchor.lng + 0.002
+    );
+    expect(found.some((stop) => stop.id === anchor.id)).toBe(true);
   });
 });
