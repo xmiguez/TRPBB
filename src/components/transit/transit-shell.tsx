@@ -258,18 +258,24 @@ export function TransitShell() {
     if (activeTrip) {
       const first = activeTrip.legs[0];
       const last = activeTrip.legs[activeTrip.legs.length - 1];
-      const here = rideLive?.here ?? trackedVehicle ?? origin;
-      const nextStop = rideLive?.next ?? first.board;
-      const originAtStop = close(here, nextStop);
+      const board = first.board;
+      const riding = Boolean(activeTrip.boarded);
+      // The letter A is the trip start. Keep it there; the live vehicle must not drag it along the route.
+      const nextStop = riding ? (rideLive?.next ?? board) : board;
+      const startAtBoard = close(origin, board);
+      const nextIsBoard = close(nextStop, board);
       const destAtStop = close(activeDestination, last.alight);
 
-      if (here && !originAtStop) {
-        pins.push({ lat: here.lat, lng: here.lng, label: "A", color: "#0f766e", mark: "letter" });
+      if (origin && !startAtBoard) {
+        pins.push({ lat: origin.lat, lng: origin.lng, label: "A", color: "#0f766e", mark: "letter" });
+      } else if (startAtBoard && riding && !nextIsBoard) {
+        pins.push({ lat: board.lat, lng: board.lng, label: "A", color: "#0f766e", mark: "letter" });
       }
-      if (!(activeTrip.boarded && rideLive?.atAlight)) {
+      if (!(riding && rideLive?.atAlight)) {
         pins.push({
           ...nextStop,
-          label: originAtStop ? (activeTrip.boarded ? "A · Siguiente" : "A · Sube") : activeTrip.boarded ? "Siguiente" : "Sube",
+          label:
+            startAtBoard && nextIsBoard ? (riding ? "A · Siguiente" : "A · Sube") : riding ? "Siguiente" : "Sube",
           color: first.color,
           mark: "chip",
         });
@@ -313,7 +319,7 @@ export function TransitShell() {
       });
     }
     return pins;
-  }, [activeDestination, activeTrip, guided, mode, origin, rideLive, trackedVehicle, walkChips]);
+  }, [activeDestination, activeTrip, guided, mode, origin, rideLive, walkChips]);
 
   const peeking = isMobile && !sheetOpen;
   const guideShown = guided !== null;
