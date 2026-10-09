@@ -1,44 +1,45 @@
-import { divIcon } from "leaflet";
 import type { LiveBus } from "@/lib/types";
 
-export function pinIcon(label: string, color: string, mark: "letter" | "chip" = "chip") {
+export type HtmlIcon = {
+  html: string;
+  anchorX: number;
+  anchorY: number;
+};
+
+export function pinIcon(label: string, color: string, mark: "letter" | "chip" = "chip"): HtmlIcon {
   if (mark === "letter") {
-    return divIcon({
-      className: "live-bus-icon",
-      iconSize: [22, 22],
-      iconAnchor: [11, 11],
+    return {
+      anchorX: 11,
+      anchorY: 11,
       html: `<div style="display:flex;width:22px;height:22px;align-items:center;justify-content:center;transform:scale(var(--pin-letter-scale,1));border-radius:999px;border:2px solid #fff;background:${color};color:#fff;font:700 11px/1 ui-sans-serif,system-ui,sans-serif;box-shadow:0 1px 4px rgba(15,23,42,.4)">${label}</div>`,
-    });
+    };
   }
   const width = Math.max(36, 14 + label.length * 6.4);
-  return divIcon({
-    className: "live-bus-icon",
-    iconSize: [width, 28],
-    iconAnchor: [width / 2, 28],
+  return {
+    anchorX: width / 2,
+    anchorY: 28,
     html: `<div style="display:flex;width:${width}px;flex-direction:column;align-items:center;transform:scale(var(--pin-scale,1));transform-origin:50% 100%"><div style="height:20px;padding:0 7px;border-radius:999px;background:${color};color:#fff;font:600 10px/20px ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(15,23,42,.35)">${label}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid ${color}"></div></div>`,
-  });
+  };
 }
 
-export function fleetBusIcon(bus: Pick<LiveBus, "plate" | "code" | "color">) {
+export function fleetBusIcon(bus: Pick<LiveBus, "plate" | "code" | "color">): HtmlIcon {
   const color = bus.color ?? "#1e293b";
   const label = bus.code ?? bus.plate;
   const width = Math.max(34, 18 + label.length * 6.2);
-  return divIcon({
-    className: "live-bus-icon",
-    iconSize: [width, 20],
-    iconAnchor: [width / 2, 10],
+  return {
+    anchorX: width / 2,
+    anchorY: 10,
     html: `<div style="display:flex;align-items:center;justify-content:center;height:20px;padding:0 8px;transform:scale(var(--fleet-scale,1));border-radius:999px;border:1.5px solid #fff;background:${color};color:#fff;font:700 10px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(15,23,42,.45)">
       <span>${label}</span>
     </div>`,
-  });
+  };
 }
 
-export function trainMarkerIcon(label: string, rawBearing: number, color: string) {
+export function trainMarkerIcon(label: string, rawBearing: number, color: string): HtmlIcon {
   const bearing = Number.isFinite(rawBearing) ? rawBearing : 0;
-  return divIcon({
-    className: "live-bus-icon",
-    iconSize: [60, 59],
-    iconAnchor: [30, 22],
+  return {
+    anchorX: 30,
+    anchorY: 22,
     html: `<div style="display:flex;width:60px;flex-direction:column;align-items:center;gap:2px;transform:scale(var(--bus-scale,1));transform-origin:30px 22px">
       <div data-rot style="display:flex;width:44px;height:44px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
         <svg width="16" height="44" viewBox="-1 0 26 72" aria-hidden="true">
@@ -54,15 +55,20 @@ export function trainMarkerIcon(label: string, rawBearing: number, color: string
       </div>
       <span style="max-width:60px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 5px;color:#f8fafc;font:600 9px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${label}</span>
     </div>`,
-  });
+  };
 }
 
-export function busMarkerIcon(plate: string, rawBearing: number, color: string) {
+export function busMarkerIcon(
+  plate: string,
+  rawBearing: number,
+  color: string,
+  lineCode?: string
+): HtmlIcon {
   const bearing = Number.isFinite(rawBearing) ? rawBearing : 0;
-  return divIcon({
-    className: "live-bus-icon",
-    iconSize: [60, 53],
-    iconAnchor: [30, 19],
+  const label = lineCode?.trim() || plate;
+  return {
+    anchorX: 30,
+    anchorY: 19,
     html: `<div style="display:flex;width:60px;flex-direction:column;align-items:center;gap:2px;transform:scale(var(--bus-scale,1));transform-origin:30px 19px">
       <div data-rot style="display:flex;width:38px;height:38px;align-items:center;justify-content:center;transform:rotate(${bearing}deg);filter:drop-shadow(0 2px 3px rgba(15,23,42,.5))">
         <svg width="18" height="38" viewBox="-2 0 28 56" aria-hidden="true">
@@ -79,7 +85,7 @@ export function busMarkerIcon(plate: string, rawBearing: number, color: string) 
           <circle cx="17.8" cy="3.6" r="1.1" fill="#fde68a"/>
         </svg>
       </div>
-      <span style="max-width:60px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 5px;color:#f8fafc;font:600 9px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${plate}</span>
+      <span style="max-width:60px;overflow:hidden;text-overflow:ellipsis;border-radius:999px;background:#0f172a;padding:2px 5px;color:#f8fafc;font:700 9px/1 ui-sans-serif,system-ui,sans-serif;white-space:nowrap">${label}</span>
     </div>`,
-  });
+  };
 }

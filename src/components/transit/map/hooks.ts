@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Map as LeafletMap } from "leaflet";
+import type { Map as MapboxMap } from "mapbox-gl";
+import { viewBoxFromMap, type ViewBox } from "@/components/transit/map/helpers";
 import { useMediaQuery } from "@/lib/use-media-query";
 
 export function useCoarsePointer() {
@@ -25,8 +26,8 @@ export function useDarkMap() {
 
 // Padded view bounds, refreshed only when a pan or zoom ends. Also reports when a
 // zoom is in flight so bus updates can wait instead of fighting the animation.
-export function useViewport(map: LeafletMap, zoomingRef: { current: boolean }) {
-  const [view, setView] = useState(() => map.getBounds().pad(0.4));
+export function useViewport(map: MapboxMap, zoomingRef: { current: boolean }) {
+  const [view, setView] = useState<ViewBox>(() => viewBoxFromMap(map, 0.4));
   const zoomRef = useRef(map.getZoom());
 
   useEffect(() => {
@@ -36,9 +37,9 @@ export function useViewport(map: LeafletMap, zoomingRef: { current: boolean }) {
     const onEnd = () => {
       zoomingRef.current = false;
       const zoom = map.getZoom();
-      const bounds = map.getBounds();
+      const raw = viewBoxFromMap(map);
       setView((current) =>
-        zoom === zoomRef.current && current.contains(bounds) ? current : bounds.pad(0.4)
+        zoom === zoomRef.current && current.containsBox(raw) ? current : viewBoxFromMap(map, 0.4)
       );
       zoomRef.current = zoom;
     };

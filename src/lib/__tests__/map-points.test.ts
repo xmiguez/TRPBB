@@ -80,8 +80,10 @@ describe("visibleCenterShift", () => {
 
   it("pads fitBounds by the full sheet, not only half of it", () => {
     expect(visibleFitPadding({ x: 390, y: 844 }, { bottom: 400, left: 0 })).toEqual({
-      paddingTopLeft: [40, 56],
-      paddingBottomRight: [40, 440],
+      top: 56,
+      right: 40,
+      bottom: 440,
+      left: 40,
     });
   });
 });

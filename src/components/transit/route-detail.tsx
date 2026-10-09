@@ -54,7 +54,7 @@ export function RouteDetail({
   const trackedBuses = focusPlate
     ? buses.filter((bus) => bus.plate === focusPlate)
     : buses;
-  const now = useNow(trackedBuses.length > 0 ? 5_000 : 60_000);
+  const now = useNow(trackedBuses.length > 0 ? 1_000 : 60_000);
   const profiles = useSpeedProfiles(variant ? [variant.id] : []);
   const byPlate = useMemo(
     () =>

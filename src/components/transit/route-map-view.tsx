@@ -1,20 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  LatLngExpression,
-  LeafletMouseEvent,
-  Map as LeafletMap,
-} from "leaflet";
+import type { Map as MapboxMap } from "mapbox-gl";
 import { Bus, LocateFixed, X } from "lucide-react";
 import { WeatherChip } from "@/components/transit/weather-chip";
-import { MapContainer, Marker, TileLayer } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
 import { LiveBusLayer } from "@/components/transit/map/bus-layer";
-import { CARTO_DARK_MATTER, CARTO_POSITRON, CITY_CENTER } from "@/components/transit/map/constants";
+import { MapCanvas } from "@/components/transit/map/map-canvas";
 import { placeFromLatLng, placeFromVehicle, readableRouteColor } from "@/components/transit/map/helpers";
 import { useCoarsePointer, useDarkMap } from "@/components/transit/map/hooks";
 import { pinIcon } from "@/components/transit/map/icons";
+import { HtmlMarker } from "@/components/transit/map/html-marker";
 import {
   BindMap,
   BusScale,
@@ -24,28 +19,31 @@ import {
   MapCursor,
   MapFrame,
   MapHold,
-  SmoothWheelZoom,
 } from "@/components/transit/map/map-controls";
 import { MemoRouteLine } from "@/components/transit/map/route-line";
-import { StopLayer } from "@/components/transit/map/stop-layer";
 import type { UserLocation } from "@/components/transit/map/types";
 import { mergeFix } from "@/lib/geolocation";
 import { UserLocationLayer } from "@/components/transit/map/user-location-layer";
 import { Button } from "@/components/ui/button";
 import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
+import { busesAroundStop } from "@/lib/stop-eta";
 import { StopPanel } from "@/components/transit/stop-panel";
 import { useAllLiveBuses } from "@/lib/use-live-buses";
+import { useNow } from "@/lib/use-now";
+import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { useAllScheduledTrains } from "@/lib/use-scheduled-trains";
+import { useStopBuses } from "@/lib/use-stop-buses";
 import type {
   BusLine,
+  Coordinates,
   LiveBus,
   RouteVariant,
   TripMapPath,
   TripMapPin,
 } from "@/lib/types";
-import { useMediaQuery } from "@/lib/use-media-query";
 import { cn } from "@/lib/utils";
+import { StopLayer } from "@/components/transit/map/stop-layer";
 
 type RouteMapViewProps = {
   line: BusLine | null;
@@ -134,9 +132,46 @@ export function RouteMapView({
   const [focusToken, setFocusToken] = useState(0);
   const userLocationRef = useRef<UserLocation | null>(null);
   const [selectedStop, setSelectedStop] = useState<MapStop | null>(null);
+  const parkedStop = useRef<MapStop | null>(null);
+  const [resumeNonce, setResumeNonce] = useState(0);
+  const lineOpen = Boolean(line);
+  const [lineWasOpen, setLineWasOpen] = useState(lineOpen);
+  if (lineOpen !== lineWasOpen) {
+    setLineWasOpen(lineOpen);
+    if (!lineOpen) {
+      const parked = parkedStop.current;
+      parkedStop.current = null;
+      if (parked) {
+        setSelectedStop(parked);
+        setResumeNonce((nonce) => nonce + 1);
+      }
+    }
+  }
+  const stopLines = selectedStop?.lines ?? [];
+  const stopLive = useStopBuses(stopLines);
+  const stopNow = useNow(1_000);
+  const stopProfiles = useSpeedProfiles(stopLines.map((item) => item.serviceId));
+  const stopBuses = useMemo(() => {
+    if (!variant || buses.length === 0) return stopLive.buses;
+    return { ...stopLive.buses, [variant.id]: buses };
+  }, [buses, stopLive.buses, variant]);
+  const stopFeed = useMemo(
+    () => ({ buses: stopBuses, status: stopLive.status }),
+    [stopBuses, stopLive.status]
+  );
+  const stopAround = useMemo(
+    () =>
+      selectedStop ? busesAroundStop(selectedStop, stopBuses, stopNow, stopProfiles) : [],
+    [selectedStop, stopBuses, stopNow, stopProfiles]
+  );
+  const displayedBuses = useMemo(() => {
+    if (selectedStop) return stopAround;
+    return mapBuses;
+  }, [mapBuses, selectedStop, stopAround]);
   const [handledStopRequest, setHandledStopRequest] = useState(0);
   if (stopRequest && stopRequest.nonce !== handledStopRequest) {
     setHandledStopRequest(stopRequest.nonce);
+    parkedStop.current = null;
     setSelectedStop(stopRequest.stop);
   }
   // One camera owner at a time: a bus focus, a stop request or a new route frame
@@ -149,9 +184,8 @@ export function RouteMapView({
   }
   const skipMapClear = useRef(false);
   const ignorePickUntil = useRef(0);
-  const mapRef = useRef<LeafletMap | null>(null);
+  const mapRef = useRef<MapboxMap | null>(null);
   const coarsePointer = useCoarsePointer();
-  const compact = useMediaQuery("(max-width: 767px)");
   const suppressNextPick = useCallback(() => {
     skipMapClear.current = true;
     ignorePickUntil.current = Date.now() + 600;
@@ -179,13 +213,26 @@ export function RouteMapView({
       const variantId =
         bus.code && bus.direction ? `${bus.code}-${bus.direction}` : variant?.id;
       if (!lineId || !variantId) return;
+      if (selectedStop) parkedStop.current = selectedStop;
+      setSelectedStop(null);
       onSelectLine?.(lineId, variantId, bus.plate);
     },
-    [line?.id, onPickPlace, onSelectLine, pickTarget, suppressNextPick, variant?.id]
+    [
+      line?.code,
+      line?.id,
+      onPickPlace,
+      onSelectLine,
+      pickTarget,
+      selectedStop,
+      suppressNextPick,
+      variant?.id,
+    ]
   );
   const planFromVehicle = useCallback(
     (bus: LiveBus) => {
       suppressNextPick();
+      parkedStop.current = null;
+      setSelectedStop(null);
       onPlanFromVehicle?.(
         placeFromVehicle(bus, {
           serviceId: bus.code && bus.direction ? `${bus.code}-${bus.direction}` : variant?.id,
@@ -203,21 +250,22 @@ export function RouteMapView({
       return;
     }
     skipMapClear.current = true;
+    parkedStop.current = null;
     setSelectedStop(stop);
     onStopOpen?.();
   }, [onPickPlace, onStopOpen, pickTarget]);
   const handleMapClick = useCallback(
-    (event: LeafletMouseEvent) => {
+    (event: { lat: number; lng: number }) => {
       if (pickIsBlocked() || skipMapClear.current) {
         skipMapClear.current = false;
         return;
       }
       if (pickTarget && onPickPlace) {
         if (coarsePointer) return;
-        const { lat, lng } = event.latlng;
-        onPickPlace(placeFromLatLng(lat, lng));
+        onPickPlace(placeFromLatLng(event.lat, event.lng));
         return;
       }
+      parkedStop.current = null;
       setSelectedStop(null);
       onClearLine?.();
     },
@@ -237,24 +285,24 @@ export function RouteMapView({
     onPickPlace(placeFromLatLng(center.lat, center.lng));
   }, [onPickPlace]);
   const positions = useMemo(
-    () => (variant?.path ?? []).map((point) => [point.lat, point.lng] as LatLngExpression),
+    () => (variant?.path ?? []) as Coordinates[],
     [variant]
   );
   const tripFit = useMemo(() => {
-    const pathPoints = tripPaths.flatMap((path) =>
-      path.points.map((point) => [point.lat, point.lng] as LatLngExpression)
+    const pathPoints = tripPaths.flatMap((path) => path.points);
+    const pinPoints = tripPins
+      .filter((pin) => Number.isFinite(pin.lat) && Number.isFinite(pin.lng))
+      .map((pin) => ({ lat: pin.lat, lng: pin.lng }));
+    return [...pathPoints, ...pinPoints].filter(
+      (point) => Number.isFinite(point.lat) && Number.isFinite(point.lng)
     );
-    const pinPoints = tripPins.map(
-      (pin) => [pin.lat, pin.lng] as LatLngExpression
-    );
-    return [...pathPoints, ...pinPoints];
   }, [tripPaths, tripPins]);
   const tripLines = useMemo(
     () =>
       tripPaths.map((path) => ({
         color: path.color,
         walk: path.walk,
-        positions: path.points.map((point) => [point.lat, point.lng] as LatLngExpression),
+        positions: path.points,
       })),
     [tripPaths]
   );
@@ -331,27 +379,10 @@ export function RouteMapView({
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#f2f2ea] dark:bg-[#242424]"
+      className="relative h-full w-full overflow-hidden bg-[#f2f2ea] dark:bg-[#0e0e0e]"
     >
-      <MapContainer
-        center={CITY_CENTER}
-        zoom={12}
-        className="h-full w-full"
-        style={{ height: "100%", width: "100%" }}
-        zoomControl={false}
-        attributionControl={false}
-        scrollWheelZoom={false}
-        zoomSnap={0}
-        zoomDelta={0.5}
-      >
-        <SmoothWheelZoom />
+      <MapCanvas dark={darkMap} className="h-full w-full">
         <BusScale />
-        <TileLayer
-          key={darkMap ? "carto-dark" : "carto-positron"}
-          url={darkMap ? CARTO_DARK_MATTER : CARTO_POSITRON}
-          maxZoom={20}
-          keepBuffer={4}
-        />
         <MapFrame
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
@@ -360,7 +391,12 @@ export function RouteMapView({
           sheetKey={sheetKey}
         />
         <MapCursor picking={Boolean(pickTarget)} />
-        <FlyToStop request={stopRequest} />
+        <FlyToStop
+          request={
+            stopRequest ??
+            (selectedStop && resumeNonce ? { stop: selectedStop, nonce: resumeNonce } : null)
+          }
+        />
         <BindMap mapRef={mapRef} />
         <MapBackgroundClick onClick={handleMapClick} />
         <MapHold enabled={Boolean(onHoldPlace) && !pickTarget} onHold={handleHold} />
@@ -372,7 +408,7 @@ export function RouteMapView({
           onUserMove={() => setFollowUser(false)}
         />
         <LiveBusLayer
-          buses={mapBuses}
+          buses={displayedBuses}
           line={line}
           variant={variant}
           fleetMode={fleetMode}
@@ -396,11 +432,12 @@ export function RouteMapView({
           />
         ))}
         {tripPins.map((pin) => (
-          <Marker
+          <HtmlMarker
             key={`${pin.mark}-${pin.label}-${pin.lat}-${pin.lng}`}
-            position={[pin.lat, pin.lng]}
+            lat={pin.lat}
+            lng={pin.lng}
             icon={pinIcon(pin.label, pin.color, pin.mark ?? "chip")}
-            zIndexOffset={pin.mark === "letter" ? 820 : 860}
+            zIndex={pin.mark === "letter" ? 820 : 860}
           />
         ))}
         <StopLayer
@@ -411,7 +448,7 @@ export function RouteMapView({
           dark={darkMap}
         />
         <UserLocationLayer location={userLocation} />
-      </MapContainer>
+      </MapCanvas>
 
       {pickTarget && (
         <>
@@ -500,11 +537,17 @@ export function RouteMapView({
       {selectedStop && (
         <StopPanel
           stop={selectedStop}
-          onClose={() => setSelectedStop(null)}
+          live={stopFeed}
+          onClose={() => {
+            parkedStop.current = null;
+            setSelectedStop(null);
+          }}
           onSelectLine={(lineId, variantId) => {
-            if (compact) setSelectedStop(null);
+            parkedStop.current = selectedStop;
+            setSelectedStop(null);
             onSelectLine?.(lineId, variantId);
           }}
+          onPlanFromBus={onPlanFromVehicle ? planFromVehicle : undefined}
         />
       )}
 

@@ -1,10 +1,10 @@
 // Offline shell: static assets and map tiles are cache-first, pages are
 // network-first with a cached fallback, and live data (/api) is never cached here.
-const VERSION = "trpbb-v3";
+const VERSION = "trpbb-v4";
 const STATIC = `${VERSION}-static`;
 const PAGES = `${VERSION}-pages`;
 const TILES = `${VERSION}-tiles`;
-const TILE_HOST = "basemaps.cartocdn.com";
+const MAPBOX_HOST = "api.mapbox.com";
 const MAX_TILES = 600;
 
 async function trimTiles(cache) {
@@ -71,10 +71,12 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Tiles are cross-origin images, so their responses are opaque: they can be
-  // stored and replayed, just not inspected. The areas already viewed keep
-  // rendering without a connection.
-  if (url.hostname.endsWith(TILE_HOST)) {
+  // Mapbox vector tiles, glyphs and sprites already viewed keep rendering offline.
+  if (
+    url.hostname === MAPBOX_HOST &&
+    !url.pathname.startsWith("/events") &&
+    !url.pathname.startsWith("/map-sessions")
+  ) {
     event.respondWith(
       caches.open(TILES).then(async (cache) => {
         const hit = await cache.match(request);

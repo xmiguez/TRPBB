@@ -1,5 +1,5 @@
 import { isPathStop, orderedStopsOfService, visitsOfStop, type MapStop, type StopLine } from "@/lib/map-stops";
-import { approachSpeed, type SpeedProfile } from "@/lib/learned-speed";
+import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
 import { busEtaSeconds, metersUntilBoard, type TripLeg, type TripPlan } from "@/lib/plan-trip";
 import { locateOnPath, projectedOnPath } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
@@ -7,14 +7,81 @@ import type { LiveBus } from "@/lib/types";
 
 const DEFAULT_BUS_MPS = 5.5;
 const ON_PATH_M = 180;
-const PASSED_M = 40;
 const ON_STOP_PATH_M = 30;
+/**
+ * The map icon trails the projected point, so a bus stays "llegando" until the
+ * projection is this far past the stop — otherwise it leaves the list too soon.
+ */
+const STILL_AT_STOP_M = 120;
+/** After passing the stop, keep the bus on the map this far along the route. */
+const KEEP_PAST_M = 1_200;
 
 export type StopArrival = {
   plate: string;
   seconds: number;
   meters: number;
 };
+
+function etaFromAlong(meters: number, fromAlong: number, speed: number, profile?: SpeedProfile) {
+  if (meters <= 0) return 0;
+  return Math.round(travelSeconds(profile, fromAlong, fromAlong + meters, speed));
+}
+
+/**
+ * Metres still to go to `stop` along the same projection as the map icon.
+ * Negative when the bus has already passed.
+ */
+function remainingToStop(
+  line: StopLine,
+  stop: MapStop,
+  bus: LiveBus,
+  now: number,
+  profile?: SpeedProfile
+): { remaining: number; along: number } | null {
+  const path = pathIndexForService(line.serviceId);
+  if (!path) return null;
+  const located = projectedOnPath(path, bus, now, profile);
+  if (located.dist > ON_PATH_M) return null;
+
+  if (isPathStop(stop.id)) {
+    const target = locateOnPath(path, stop);
+    if (target.dist > ON_STOP_PATH_M) return null;
+    return { remaining: target.along - located.along, along: located.along };
+  }
+
+  const visits = visitsOfStop(line.serviceId, stop.id);
+  if (visits.length === 0) return null;
+  const target = locateOnPath(path, stop);
+  let nearest: number | null = null;
+  for (const seq of visits) {
+    const meters = metersUntilBoard(line.serviceId, seq, located.point);
+    if (meters != null && meters > 0 && (nearest == null || meters < nearest)) nearest = meters;
+  }
+  if (nearest != null) return { remaining: nearest, along: located.along };
+  return { remaining: target.along - located.along, along: located.along };
+}
+
+function gpsArrival(
+  line: StopLine,
+  stop: MapStop,
+  bus: LiveBus,
+  now: number,
+  speed: number
+): StopArrival | null {
+  const visits = visitsOfStop(line.serviceId, stop.id);
+  if (visits.length === 0) return null;
+  let nearest: number | null = null;
+  for (const seq of visits) {
+    const meters = metersUntilBoard(line.serviceId, seq, bus);
+    if (meters != null && (nearest == null || meters < nearest)) nearest = meters;
+  }
+  if (nearest == null) return null;
+  return {
+    plate: bus.plate,
+    meters: Math.round(nearest),
+    seconds: Math.round(busEtaSeconds(nearest, bus.seenAt, now, speed)),
+  };
+}
 
 /** Buses of `line` that have not yet passed `stop`, soonest first. */
 export function arrivalsAtStop(
@@ -25,56 +92,80 @@ export function arrivalsAtStop(
   profile?: SpeedProfile
 ): StopArrival[] {
   const speed = approachSpeed(profile, DEFAULT_BUS_MPS);
-  if (isPathStop(stop.id)) return arrivalsAlongPath(line, stop, buses, now, speed, profile);
-
-  const visits = visitsOfStop(line.serviceId, stop.id);
-  if (visits.length === 0) return [];
-
   const arrivals: StopArrival[] = [];
   for (const bus of buses) {
-    let nearest: number | null = null;
-    for (const seq of visits) {
-      const meters = metersUntilBoard(line.serviceId, seq, bus);
-      if (meters != null && (nearest == null || meters < nearest)) nearest = meters;
+    const found = remainingToStop(line, stop, bus, now, profile);
+    if (found) {
+      if (found.remaining < -STILL_AT_STOP_M) continue;
+      const meters = Math.max(0, found.remaining);
+      arrivals.push({
+        plate: bus.plate,
+        meters: Math.round(meters),
+        seconds: etaFromAlong(meters, found.along, speed, profile),
+      });
+      continue;
     }
-    if (nearest == null) continue;
-    arrivals.push({
-      plate: bus.plate,
-      meters: Math.round(nearest),
-      seconds: Math.round(busEtaSeconds(nearest, bus.seenAt, now, speed)),
-    });
+    const fallback = isPathStop(stop.id) ? null : gpsArrival(line, stop, bus, now, speed);
+    if (fallback) arrivals.push(fallback);
   }
   return arrivals.sort((a, b) => a.seconds - b.seconds);
 }
 
-/** Stops that sit between two GTFS stops: distance is measured along the route's road path. */
-function arrivalsAlongPath(
-  line: StopLine,
+/** Live buses still heading to `stop`, tagged with the line they are running. */
+export function approachingBusesAtStop(
   stop: MapStop,
-  buses: LiveBus[],
-  now: number,
-  speed: number,
-  profile?: SpeedProfile
-): StopArrival[] {
-  const path = pathIndexForService(line.serviceId);
-  if (!path) return [];
-  const target = locateOnPath(path, stop);
-  if (target.dist > ON_STOP_PATH_M) return [];
-
-  const arrivals: StopArrival[] = [];
-  for (const bus of buses) {
-    const located = projectedOnPath(path, bus, now, profile);
-    if (located.dist > ON_PATH_M) continue;
-    const remaining = target.along - located.along;
-    if (remaining < -PASSED_M) continue;
-    const meters = Math.max(0, remaining);
-    arrivals.push({
-      plate: bus.plate,
-      meters: Math.round(meters),
-      seconds: Math.round(busEtaSeconds(meters, bus.seenAt, now, speed)),
-    });
+  busesByService: Record<string, LiveBus[]>,
+  now = Date.now(),
+  profiles: Record<string, SpeedProfile> = {}
+): LiveBus[] {
+  const seen = new Set<string>();
+  const approaching: LiveBus[] = [];
+  for (const line of stop.lines) {
+    const buses = busesByService[line.serviceId] ?? [];
+    const arrivals = arrivalsAtStop(line, stop, buses, now, profiles[line.serviceId]);
+    const byPlate = new Map(buses.map((bus) => [bus.plate, bus]));
+    for (const arrival of arrivals) {
+      const bus = byPlate.get(arrival.plate);
+      if (!bus || seen.has(bus.plate)) continue;
+      seen.add(bus.plate);
+      approaching.push(tagBus(bus, line));
+    }
   }
-  return arrivals.sort((a, b) => a.seconds - b.seconds);
+  return approaching;
+}
+
+function tagBus(bus: LiveBus, line: StopLine): LiveBus {
+  return {
+    ...bus,
+    code: bus.code ?? line.code,
+    color: bus.color ?? line.color,
+    lineId: bus.lineId ?? `line-${line.code}`,
+    direction: bus.direction ?? line.direction,
+  };
+}
+
+/**
+ * Buses of the stop's lines that are still approaching or have just passed,
+ * so they stay on their route after the panel drops "llegando".
+ */
+export function busesAroundStop(
+  stop: MapStop,
+  busesByService: Record<string, LiveBus[]>,
+  now = Date.now(),
+  profiles: Record<string, SpeedProfile> = {}
+): LiveBus[] {
+  const seen = new Set<string>();
+  const around: LiveBus[] = [];
+  for (const line of stop.lines) {
+    for (const bus of busesByService[line.serviceId] ?? []) {
+      if (seen.has(bus.plate)) continue;
+      const found = remainingToStop(line, stop, bus, now, profiles[line.serviceId]);
+      if (!found || found.remaining < -KEEP_PAST_M) continue;
+      seen.add(bus.plate);
+      around.push(tagBus(bus, line));
+    }
+  }
+  return around;
 }
 
 export function formatEta(seconds: number) {
@@ -115,10 +206,10 @@ export function progressAtStops(
     const atStop = locateOnPath(path, stop, Math.max(0, minAlong - 80));
     minAlong = atStop.along;
     const remaining = atStop.along - located.along;
-    if (remaining < -PASSED_M) {
+    if (remaining < -STILL_AT_STOP_M) {
       return { stopId: stop.id, state: "passed", seconds: null, label: null };
     }
-    const seconds = Math.round(busEtaSeconds(Math.max(0, remaining), bus.seenAt, now, speed));
+    const seconds = Math.round(travelSeconds(profile, located.along, atStop.along, speed));
     return { stopId: stop.id, seconds, state: "upcoming", label: formatEta(seconds) };
   });
 

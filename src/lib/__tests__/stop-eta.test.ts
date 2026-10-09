@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
 import { BUS_LINES } from "@/lib/routes";
-import { arrivalsAtStop, formatEta, liveRideProgress, marksAtStop, progressAtStops, progressByPlate } from "@/lib/stop-eta";
+import { approachingBusesAtStop, arrivalsAtStop, busesAroundStop, formatEta, liveRideProgress, marksAtStop, progressAtStops, progressByPlate } from "@/lib/stop-eta";
 import { planTrips, type TripPlace } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
 
@@ -37,6 +37,60 @@ describe("arrivalsAtStop", () => {
     if (stops.length > 12) {
       expect(arrivalsAtStop(line, targetStop, [past], now)).toEqual([]);
     }
+  });
+
+  it("uses the map projection, so a stale GPS is closer than a fresh one", () => {
+    const fresh = busAt(stops[2], "FRESH1");
+    const stale = { ...busAt(stops[2], "STALE1"), seenAt: new Date(now - 40_000).toISOString() };
+    const freshEta = arrivalsAtStop(line, targetStop, [fresh], now)[0];
+    const staleEta = arrivalsAtStop(line, targetStop, [stale], now)[0];
+    expect(freshEta).toBeDefined();
+    expect(staleEta).toBeDefined();
+    expect(staleEta.seconds).toBeLessThan(freshEta.seconds);
+    expect(staleEta.meters).toBeLessThan(freshEta.meters);
+  });
+
+  it("says llegando once the projected bus is on the stop", () => {
+    const here = { ...busAt(target, "HERE01"), estimated: true };
+    const arrival = arrivalsAtStop(line, targetStop, [here], now)[0];
+    expect(arrival).toBeDefined();
+    expect(formatEta(arrival.seconds)).toBe("llegando");
+  });
+
+  it("keeps a fresh GPS at the stop as llegando, even if the projection is a bit ahead", () => {
+    const here = busAt(target, "HERE02");
+    const arrival = arrivalsAtStop(line, targetStop, [here], now)[0];
+    expect(arrival).toBeDefined();
+    expect(formatEta(arrival.seconds)).toBe("llegando");
+  });
+
+  it("stops saying llegando after the projected bus has passed", () => {
+    const passed = { ...busAt(target, "PASS01"), seenAt: new Date(now - 40_000).toISOString() };
+    expect(arrivalsAtStop(line, targetStop, [passed], now)).toEqual([]);
+  });
+});
+
+describe("approachingBusesAtStop", () => {
+  it("returns live buses still heading to the stop, with line color and code", () => {
+    const far = busAt(stops[2], "FAR001");
+    const near = busAt(stops[8], "NEAR01");
+    const found = approachingBusesAtStop(
+      targetStop,
+      { [line.serviceId]: [far, near] },
+      now
+    );
+    expect(found.map((bus) => bus.plate)).toEqual(["NEAR01", "FAR001"]);
+    expect(found[0]?.code).toBe(line.code);
+    expect(found[0]?.color).toBe(line.color);
+  });
+});
+
+describe("busesAroundStop", () => {
+  it("keeps a bus on the map after it has passed the stop", () => {
+    const passed = { ...busAt(target, "PASS01"), seenAt: new Date(now - 40_000).toISOString() };
+    const around = busesAroundStop(targetStop, { [line.serviceId]: [passed] }, now);
+    expect(around.map((bus) => bus.plate)).toEqual(["PASS01"]);
+    expect(arrivalsAtStop(line, targetStop, [passed], now)).toEqual([]);
   });
 });
 

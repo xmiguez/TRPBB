@@ -1,79 +1,59 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
-import {
-  circle,
-  circleMarker,
-  svg,
-  type Circle as LeafletCircle,
-  type CircleMarker as LeafletCircleMarker,
-  type Renderer,
-} from "leaflet";
-import { useMap } from "react-leaflet";
-import { mapZooming } from "@/components/transit/map/helpers";
+import { Marker } from "mapbox-gl";
+import { mapZooming, metersToPixels } from "@/components/transit/map/helpers";
+import { trackHtmlMarker } from "@/components/transit/map/html-markers";
+import { useMap } from "@/components/transit/map/map-context";
 import type { UserLocation } from "@/components/transit/map/types";
 
-/** Above Leaflet's markerPane (600) so buses and stops never cover the blue dot. */
-const USER_LOCATION_PANE = "userLocationPane";
-
-function ensureUserLocationRenderer(map: ReturnType<typeof useMap>, existing: Renderer | null) {
-  if (!map.getPane(USER_LOCATION_PANE)) {
-    const pane = map.createPane(USER_LOCATION_PANE);
-    pane.style.zIndex = "640";
-  }
-  return existing ?? svg({ pane: USER_LOCATION_PANE });
+function locationHtml(accuracyPx: number) {
+  const size = Math.max(22, Math.round(accuracyPx * 2));
+  return `<div title="Tu ubicación" style="position:relative;width:${size}px;height:${size}px;pointer-events:none">
+    <div style="position:absolute;inset:0;border-radius:999px;background:rgba(37,99,235,0.08);border:0.75px solid rgba(37,99,235,0.5)"></div>
+    <div style="position:absolute;left:50%;top:50%;width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:999px;background:#2563eb;border:2px solid #fff;box-shadow:0 1px 4px rgba(15,23,42,.4)"></div>
+  </div>`;
 }
 
 export function UserLocationLayer({ location }: { location: UserLocation | null }) {
   const map = useMap();
-  const accuracyRef = useRef<LeafletCircle | null>(null);
-  const dotRef = useRef<LeafletCircleMarker | null>(null);
-  const rendererRef = useRef<Renderer | null>(null);
+  const markerRef = useRef<Marker | null>(null);
+  const untrackRef = useRef<(() => void) | null>(null);
   const pendingRef = useRef<UserLocation | null>(null);
   const zoomingRef = useRef(false);
 
   const apply = useCallback(
     (next: UserLocation) => {
-      const latlng: [number, number] = [next.lat, next.lng];
       const radius = Math.min(Math.max(next.accuracy, 12), 300);
-      const renderer = ensureUserLocationRenderer(map, rendererRef.current);
-      rendererRef.current = renderer;
-      if (!accuracyRef.current || !dotRef.current) {
-        accuracyRef.current = circle(latlng, {
-          radius,
-          color: "#2563eb",
-          weight: 0.75,
-          opacity: 0.5,
-          fillColor: "#2563eb",
-          fillOpacity: 0.08,
-          interactive: false,
-        }).addTo(map);
-        dotRef.current = circleMarker(latlng, {
-          radius: 5.5,
-          color: "#ffffff",
-          weight: 2,
-          fillColor: "#2563eb",
-          fillOpacity: 1,
-          pane: USER_LOCATION_PANE,
-          renderer,
-          bubblingMouseEvents: false,
-        }).addTo(map);
-        dotRef.current.bindTooltip("Tu ubicación", { direction: "top", offset: [0, -6] });
+      const accuracyPx = metersToPixels(map, radius, next.lat);
+      const html = locationHtml(accuracyPx);
+      if (!markerRef.current) {
+        const el = document.createElement("div");
+        el.className = "live-bus-icon";
+        el.style.zIndex = "1000";
+        el.innerHTML = html;
+        markerRef.current = new Marker({
+          element: el,
+          anchor: "center",
+          pitchAlignment: "viewport",
+          rotationAlignment: "viewport",
+        })
+          .setLngLat([next.lng, next.lat])
+          .addTo(map);
+        untrackRef.current = trackHtmlMarker(markerRef.current);
         return;
       }
-      accuracyRef.current.setLatLng(latlng);
-      accuracyRef.current.setRadius(radius);
-      dotRef.current.setLatLng(latlng);
-      dotRef.current.bringToFront();
+      markerRef.current.getElement().innerHTML = html;
+      markerRef.current.setLngLat([next.lng, next.lat]);
     },
     [map]
   );
 
   const clear = useCallback(() => {
-    accuracyRef.current?.remove();
-    dotRef.current?.remove();
-    accuracyRef.current = null;
-    dotRef.current = null;
+    untrackRef.current?.();
+    untrackRef.current = null;
+    markerRef.current?.remove();
+    markerRef.current = null;
     pendingRef.current = null;
   }, []);
 

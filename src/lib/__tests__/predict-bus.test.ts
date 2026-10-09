@@ -96,7 +96,7 @@ describe("predictBus", () => {
 
     expect(stale.lng).toBeGreaterThan(fresh.lng);
     expect(ancient.lng).toBeGreaterThanOrEqual(stale.lng);
-    expect(metersBetween(bus(-73.09, 0, now), ancient)).toBeLessThanOrEqual(470 + 1);
+    expect(metersBetween(bus(-73.09, 0, now), ancient)).toBeLessThanOrEqual(350 + 1);
   });
 
   it("keeps a stopped bus where the GPS says it is", () => {

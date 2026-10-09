@@ -1,27 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
+import type { Map as MapboxMap, MapMouseEvent } from "mapbox-gl";
 import {
-  DomEvent,
-  latLngBounds,
-  type LatLngExpression,
-  type LeafletMouseEvent,
-  type Map as LeafletMap,
-  type ZoomAnimEvent,
-} from "leaflet";
-import { useMap } from "react-leaflet";
-import {
+  boundsOf,
+  eventToCoordinates,
   frameSignature,
   latLngForVisibleView,
+  lngLatDistance,
+  mapSize,
   mapZooming,
+  overlayFeaturesAt,
   readSheetInsets,
   visibleCenterShift,
   visibleFitPadding,
 } from "@/components/transit/map/helpers";
+import { applyMarkerScale } from "@/components/transit/map/html-markers";
+import { useMap } from "@/components/transit/map/map-context";
 import type { UserLocation } from "@/components/transit/map/types";
+import type { Coordinates } from "@/lib/types";
 import { useLatest } from "@/lib/use-latest";
 
-export function BindMap({ mapRef }: { mapRef: { current: LeafletMap | null } }) {
+export function BindMap({ mapRef }: { mapRef: { current: MapboxMap | null } }) {
   const map = useMap();
   useEffect(() => {
     mapRef.current = map;
@@ -45,9 +45,8 @@ export function FlyToStop({
     const stop = target.current;
     if (!nonce || !stop) return;
     const zoom = Math.max(map.getZoom(), 17);
-    map.flyTo(latLngForVisibleView(map, [stop.lat, stop.lng], zoom, STOP_CARD_RESERVE), zoom, {
-      duration: 0.8,
-    });
+    const center = latLngForVisibleView(map, stop, zoom, STOP_CARD_RESERVE);
+    map.flyTo({ center: [center.lng, center.lat], zoom, duration: 800 });
   }, [map, nonce, target]);
   return null;
 }
@@ -118,7 +117,7 @@ export function MapHold({
       last = event;
       timer = window.setTimeout(() => {
         if (!start || !last) return;
-        const point = map.mouseEventToLatLng(last);
+        const point = eventToCoordinates(map, last);
         placeAt(point.lat, point.lng);
         if (typeof navigator !== "undefined" && navigator.vibrate) {
           navigator.vibrate(12);
@@ -141,9 +140,9 @@ export function MapHold({
         armClickGuard();
       }
     };
-    const contextMenu = (event: LeafletMouseEvent) => {
-      event.originalEvent?.preventDefault();
-      placeAt(event.latlng.lat, event.latlng.lng);
+    const contextMenu = (event: MapMouseEvent) => {
+      event.preventDefault();
+      placeAt(event.lngLat.lat, event.lngLat.lng);
     };
     const blockMenu = (event: Event) => event.preventDefault();
 
@@ -171,13 +170,21 @@ export function MapHold({
   return null;
 }
 
-export function MapBackgroundClick({ onClick }: { onClick: (event: LeafletMouseEvent) => void }) {
+export function MapBackgroundClick({
+  onClick,
+}: {
+  onClick: (event: { lat: number; lng: number }) => void;
+}) {
   const map = useMap();
 
   useEffect(() => {
-    map.on("click", onClick);
+    const handler = (event: MapMouseEvent) => {
+      if (overlayFeaturesAt(map, event.point).length > 0) return;
+      onClick({ lat: event.lngLat.lat, lng: event.lngLat.lng });
+    };
+    map.on("click", handler);
     return () => {
-      map.off("click", onClick);
+      map.off("click", handler);
     };
   }, [map, onClick]);
 
@@ -188,135 +195,29 @@ export function MapCursor({ picking }: { picking: boolean }) {
   const map = useMap();
 
   useEffect(() => {
-    map.getContainer().style.cursor = picking ? "crosshair" : "";
+    const cursor = picking ? "crosshair" : "";
+    map.getContainer().style.cursor = cursor;
+    map.getCanvas().style.cursor = cursor;
     return () => {
       map.getContainer().style.cursor = "";
+      map.getCanvas().style.cursor = "";
     };
   }, [map, picking]);
 
   return null;
 }
 
-const BUS_FULL_SIZE_ZOOM = 16;
-const VEHICLE_BOOST = 1.2;
-
 // Markers are fixed-size DOM, so the bus icons read their size from CSS variables
 // that follow the zoom: full size at street level, smaller as the map zooms out.
-// Each kind has its own floor so buses and fleet codes stay readable and the
-// Sube/Baja chips and A/B pins stop dwarfing them from far away.
 export function BusScale() {
   const map = useMap();
 
   useEffect(() => {
-    const container = map.getContainer();
-    const written: Record<string, string> = {};
-    const write = (name: string, value: number) => {
-      const text = (Math.round(value * 20) / 20).toFixed(2);
-      if (written[name] === text) return;
-      written[name] = text;
-      container.style.setProperty(name, text);
-    };
-    // Steps of 0.05 and no writes at the clamps: a wheel zoom fires an event per
-    // frame and every variable change restyles every marker on the map.
-    const apply = (zoom: number) => {
-      const k = 2 ** (0.6 * (zoom - BUS_FULL_SIZE_ZOOM));
-      write("--bus-scale", Math.min(1.5, Math.max(0.6, k * VEHICLE_BOOST)));
-      write("--fleet-scale", Math.min(1, Math.max(0.8, k)));
-      write("--pin-scale", Math.min(1, Math.max(0.6, k)));
-      write("--pin-letter-scale", Math.min(1, Math.max(0.75, k)));
-    };
-    const onZoom = () => apply(map.getZoom());
-    const onAnimate = (event: ZoomAnimEvent) => apply(event.zoom);
-
-    apply(map.getZoom());
-    map.on("zoom zoomend", onZoom);
-    map.on("zoomanim", onAnimate);
+    const onEnd = () => applyMarkerScale(map);
+    applyMarkerScale(map);
+    map.on("zoomend", onEnd);
     return () => {
-      map.off("zoom zoomend", onZoom);
-      map.off("zoomanim", onAnimate);
-    };
-  }, [map]);
-
-  return null;
-}
-
-export function SmoothWheelZoom() {
-  const map = useMap();
-
-  useEffect(() => {
-    const container = map.getContainer();
-    const view = map as typeof map & {
-      _stop: () => void;
-      _moveStart: (zoomChanged: boolean, noMoveStart: boolean) => void;
-      _move: (center: ReturnType<typeof map.getCenter>, zoom: number) => void;
-      _moveEnd: (zoomChanged: boolean) => void;
-    };
-
-    let wheeling = false;
-    let moved = false;
-    let frame = 0;
-    let timeout = 0;
-    let goalZoom = map.getZoom();
-    let prevZoom = map.getZoom();
-    let prevCenter = map.getCenter();
-    let centerPoint = map.getSize().divideBy(2);
-    let wheelPoint = centerPoint;
-    let wheelLatLng = map.getCenter();
-
-    const update = () => {
-      if (!prevCenter.equals(map.getCenter()) || prevZoom !== map.getZoom()) return;
-
-      const zoom = Math.round((map.getZoom() + (goalZoom - map.getZoom()) * 0.35) * 100) / 100;
-      const delta = wheelPoint.subtract(centerPoint);
-      const center =
-        delta.x === 0 && delta.y === 0
-          ? map.getCenter()
-          : map.unproject(map.project(wheelLatLng, zoom).subtract(delta), zoom);
-
-      if (!moved) {
-        view._moveStart(true, false);
-        moved = true;
-      }
-
-      view._move(center, zoom);
-      prevCenter = map.getCenter();
-      prevZoom = map.getZoom();
-      frame = window.requestAnimationFrame(update);
-    };
-
-    const onWheel = (event: WheelEvent) => {
-      const delta = DomEvent.getWheelDelta(event);
-      if (!delta) return;
-      DomEvent.preventDefault(event);
-
-      if (!wheeling) {
-        wheeling = true;
-        moved = false;
-        view._stop();
-        goalZoom = map.getZoom();
-        prevZoom = map.getZoom();
-        prevCenter = map.getCenter();
-        centerPoint = map.getSize().divideBy(2);
-        frame = window.requestAnimationFrame(update);
-      }
-
-      goalZoom = Math.max(map.getMinZoom(), Math.min(map.getMaxZoom(), goalZoom + delta / 90));
-      wheelPoint = map.mouseEventToContainerPoint(event);
-      wheelLatLng = map.containerPointToLatLng(wheelPoint);
-
-      window.clearTimeout(timeout);
-      timeout = window.setTimeout(() => {
-        wheeling = false;
-        window.cancelAnimationFrame(frame);
-        if (moved) view._moveEnd(true);
-      }, 180);
-    };
-
-    container.addEventListener("wheel", onWheel, { passive: false });
-    return () => {
-      container.removeEventListener("wheel", onWheel);
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timeout);
+      map.off("zoomend", onEnd);
     };
   }, [map]);
 
@@ -330,7 +231,7 @@ export function MapFrame({
   paused = false,
   sheetKey = "",
 }: {
-  positions: LatLngExpression[];
+  positions: Coordinates[];
   cameraToken: string;
   skipFit?: boolean;
   /** The camera belongs to GPS following, so framing and sheet shifts stand down. */
@@ -347,7 +248,7 @@ export function MapFrame({
   useEffect(() => {
     const container = map.getContainer();
     const observer = new ResizeObserver(() => {
-      map.invalidateSize();
+      map.resize();
     });
     observer.observe(container);
     return () => observer.disconnect();
@@ -369,7 +270,7 @@ export function MapFrame({
   const lastInsets = useRef<{ bottom: number; left: number } | null>(null);
 
   const showPositions = useCallback(
-    (next: LatLngExpression[], force: boolean) => {
+    (next: Coordinates[], force: boolean) => {
       const insets = readSheetInsets(map.getContainer());
       const signature = `${frameSignature(next)}|${insets.bottom}|${insets.left}`;
       if (!force && (userMoved.current || signature === fitted.current)) return;
@@ -381,11 +282,10 @@ export function MapFrame({
       };
       map.once("moveend", release);
       window.setTimeout(release, 700);
-
-      const bounds = latLngBounds(next.length === 1 ? [next[0], next[0]] : next);
-      map.fitBounds(bounds, {
-        ...visibleFitPadding(map.getSize(), insets),
+      map.fitBounds(boundsOf(next), {
+        padding: visibleFitPadding(mapSize(map), insets),
         maxZoom: 16,
+        duration: 500,
       });
     },
     [map]
@@ -412,7 +312,7 @@ export function MapFrame({
     if (pausedRef.current) return;
     if (skipFit) {
       if (!previous) return;
-      const size = map.getSize();
+      const size = mapSize(map);
       const from = visibleCenterShift(size, previous);
       const to = visibleCenterShift(size, insets);
       const dx = to.x - from.x;
@@ -424,7 +324,7 @@ export function MapFrame({
       };
       map.once("moveend", release);
       window.setTimeout(release, 400);
-      map.panBy([dx, dy], { animate: true, duration: 0.2 });
+      map.panBy([dx, dy], { duration: 200 });
       return;
     }
     userMoved.current = false;
@@ -481,15 +381,15 @@ export function FocusUser({
     map.once("moveend", release);
     window.setTimeout(release, 700);
     const zoom = Math.max(map.getZoom(), LOCATION_ZOOM);
-    const target = latLngForVisibleView(map, [location.lat, location.lng], zoom);
+    const target = latLngForVisibleView(map, location, zoom);
     if (!didFly.current || recenter) {
       didFly.current = true;
-      map.flyTo(target, zoom, { duration: 0.65 });
+      map.flyTo({ center: [target.lng, target.lat], zoom, duration: 650 });
       return;
     }
     const here = map.getCenter();
-    if (map.distance(here, target) < 10) return;
-    map.panTo(target, { animate: false });
+    if (lngLatDistance({ lat: here.lat, lng: here.lng }, target) < 10) return;
+    map.jumpTo({ center: [target.lng, target.lat] });
   }, [follow, location, map, sheetKey, token]);
 
   return null;

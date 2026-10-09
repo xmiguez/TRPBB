@@ -6,7 +6,7 @@ Aplicación web para el transporte público del Gran Concepción: mapa con micro
 
 - Next.js (App Router) + React 19 + TypeScript
 - Tailwind CSS 4 + shadcn/ui (base-ui)
-- Leaflet / react-leaflet (teselas CARTO)
+- Mapbox GL JS (estilo Standard, claro/oscuro)
 - Datos: GTFS de Red Regional y posiciones en vivo de Transapp
 
 ## Desarrollo
@@ -33,7 +33,7 @@ Abre [http://localhost:3000](http://localhost:3000).
 
 | Variable | Uso |
 | --- | --- |
-| `NEXT_PUBLIC_CARTO_API_KEY` | Clave opcional para las teselas de CARTO |
+| `NEXT_PUBLIC_MAPBOX_TOKEN` | Token público de Mapbox (el mapa no carga sin él) |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Proyecto de Supabase (clave pública). Sin ellas la app funciona igual, sin las funciones de backend |
 | `SUPABASE_SERVICE_ROLE_KEY` | Clave de servicio, sólo servidor. La usan `/api/cron/ingest`, `/api/speeds` y `/api/health` |
 | `CRON_SECRET` | Secreto que `pg_cron` envía a `/api/cron/ingest` |
@@ -62,7 +62,7 @@ Las posiciones vienen de `phone.dtpr.transapp.cl`, una API no oficial. Cada posi
 
 ## Mapa y búsqueda de direcciones
 
-- Teselas: CARTO (Positron / Dark Matter). El service worker guarda las últimas ~600 vistas para que el mapa siga mostrándose sin conexión.
+- Mapa: Mapbox Standard (día/noche según el tema). El service worker guarda las últimas ~600 peticiones a `api.mapbox.com` para que el mapa siga mostrándose sin conexión.
 - Direcciones: Nominatim y Overpass, con caché y límite de uso en `/api/geocode`.
 
 ## Horarios y avisos de servicio

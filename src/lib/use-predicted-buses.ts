@@ -41,7 +41,9 @@ function pathFor(bus: LiveBus, line: BusLine | null, variant: RouteVariant | nul
   warmPaths();
   if (variant && line) {
     const direction = variant.id.endsWith("-R") ? "R" : "I";
-    if (direction === bus.direction) {
+    const sameLine =
+      (!bus.code || bus.code === line.code) && (!bus.lineId || bus.lineId === line.id);
+    if (sameLine && direction === bus.direction) {
       const indexed = rememberPath(`${line.id}|${direction}`, variant.path);
       if (indexed) return indexed;
     }

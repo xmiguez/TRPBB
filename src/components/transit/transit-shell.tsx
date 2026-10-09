@@ -240,7 +240,7 @@ export function TransitShell() {
   const walkChips = useMemo(
     () =>
       walkRoutes
-        .filter((route) => route.meters >= 80)
+        .filter((route) => route.meters >= 80 && route.points.length > 1)
         .map((route) => ({
           ...midpointOf(route.points),
           label: `A pie · ${route.meters} m`,
@@ -303,7 +303,9 @@ export function TransitShell() {
           mark: "letter",
         });
       }
-      return [...pins, ...walkChips];
+      return [...pins, ...walkChips].filter(
+        (pin) => Number.isFinite(pin.lat) && Number.isFinite(pin.lng)
+      );
     }
 
     if (origin) {
@@ -318,7 +320,7 @@ export function TransitShell() {
         mark: "letter",
       });
     }
-    return pins;
+    return pins.filter((pin) => Number.isFinite(pin.lat) && Number.isFinite(pin.lng));
   }, [activeDestination, activeTrip, guided, mode, origin, rideLive, walkChips]);
 
   const peeking = isMobile && !sheetOpen;

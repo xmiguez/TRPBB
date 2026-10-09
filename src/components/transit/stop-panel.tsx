@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bell, BellRing, Flag, X } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
-import type { MapStop, StopLine } from "@/lib/map-stops";
+import type { MapStop } from "@/lib/map-stops";
 import { alertsSupported, ensureAlertPermission, showArrivalAlert } from "@/lib/arrival-alerts";
 import {
   activeWatchesAt,
@@ -15,13 +15,12 @@ import {
 import { track } from "@/lib/track";
 import { stationPassages, trainStationName } from "@/lib/scheduled-trains";
 import { arrivalsAtStop, formatEta } from "@/lib/stop-eta";
-import type { LiveBus, LiveBusStatus } from "@/lib/types";
-import { useLatest } from "@/lib/use-latest";
+import type { LiveBus } from "@/lib/types";
+import { useStopBuses, type StopBuses } from "@/lib/use-stop-buses";
 import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
-const REFRESH_MS = 10_000;
 const ALERT_WITHIN_S = 180;
 const SHOWN_ARRIVALS = 3;
 
@@ -29,6 +28,8 @@ type StopPanelProps = {
   stop: MapStop;
   onClose: () => void;
   onSelectLine: (lineId: string, variantId: string) => void;
+  onPlanFromBus?: (bus: LiveBus) => void;
+  live?: StopBuses;
 };
 
 export function StopPanel(props: StopPanelProps) {
@@ -114,7 +115,7 @@ function StationPanel({ stop, onClose }: { stop: MapStop; onClose: () => void })
   );
 }
 
-function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
+function BusStopPanel({ stop, onClose, onSelectLine, onPlanFromBus, live: liveProp }: StopPanelProps) {
   const lines = stop.lines;
   const [watched, setWatched] = useState<ReadonlySet<string>>(() => new Set());
   const [alertNotice, setAlertNotice] = useState<string | null>(null);
@@ -133,7 +134,7 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
       cancelled = true;
     };
   }, [remoteAlerts, stop.id]);
-  const now = useNow(5_000);
+  const now = useNow(1_000);
   const profiles = useSpeedProfiles(lines.map((line) => line.serviceId));
 
   const handleData = useCallback(
@@ -156,11 +157,10 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
     },
     [lines, profiles, stop, watched]
   );
-  const live = useStopBuses(lines, handleData);
-  const activeLines = useMemo(() => {
-    if (live.status !== "live") return [];
+  const fetched = useStopBuses(liveProp ? [] : lines, handleData);
+  const live = liveProp ?? fetched;
+  const listedLines = useMemo(() => {
     return lines
-      .filter((line) => (live.buses[line.serviceId] ?? []).length > 0)
       .map((line) => ({
         line,
         arrivals: arrivalsAtStop(line, stop, live.buses[line.serviceId] ?? [], now, profiles[line.serviceId]),
@@ -171,7 +171,13 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
         if (etaLeft !== etaRight) return etaLeft - etaRight;
         return left.line.code.localeCompare(right.line.code, "es", { numeric: true });
       });
-  }, [lines, live.buses, live.status, now, profiles, stop]);
+  }, [lines, live.buses, now, profiles, stop]);
+
+  useEffect(() => {
+    if (!liveProp || liveProp.status !== "live") return;
+    const timer = window.setTimeout(() => handleData(liveProp.buses), 0);
+    return () => window.clearTimeout(timer);
+  }, [handleData, liveProp]);
 
   const toggleRemoteWatch = async (serviceId: string) => {
     const existing = serverWatches[serviceId];
@@ -238,11 +244,13 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-medium leading-snug">{stop.name}</h2>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            {live.status === "loading"
+            {live.status === "loading" || live.status === "idle"
               ? "Buscando micros…"
               : live.status === "error"
                 ? "Sin posición en vivo"
-                : `${activeLines.length} ${activeLines.length === 1 ? "recorrido con micros" : "recorridos con micros"}`}
+                : `${listedLines.length} ${listedLines.length === 1 ? "recorrido" : "recorridos"}${
+                    onPlanFromBus ? " · toca una patente para planificar" : ""
+                  }`}
           </p>
         </div>
         {reportsAvailable() && (
@@ -279,25 +287,17 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
           <li className="px-1 py-3 text-sm text-muted-foreground">
             Este paradero no tiene recorridos cargados.
           </li>
-        ) : live.status === "loading" || live.status === "idle" ? (
-          <li className="px-1 py-3 text-sm text-muted-foreground">Buscando micros…</li>
-        ) : live.status === "error" ? (
-          <li className="px-1 py-3 text-sm text-muted-foreground">Sin posición en vivo.</li>
-        ) : activeLines.length === 0 ? (
-          <li className="px-1 py-3 text-sm text-muted-foreground">
-            Ningún micro reportando en este paradero.
-          </li>
         ) : (
-          activeLines.map(({ line, arrivals }) => {
+          listedLines.map(({ line, arrivals }) => {
             const isWatched = watched.has(line.serviceId) || Boolean(serverWatches[line.serviceId]);
             return (
               <li key={line.serviceId} className="flex items-start gap-1">
-                <button
-                  type="button"
-                  onClick={() => onSelectLine(`line-${line.code}`, line.serviceId)}
-                  className="flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1.5 text-left transition-colors duration-200 hover:bg-muted"
-                >
-                  <span className="flex items-center gap-1.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onSelectLine(`line-${line.code}`, line.serviceId)}
+                    className="flex items-center gap-1.5 rounded-md text-left transition-colors duration-200 hover:bg-muted"
+                  >
                     <span
                       className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white"
                       style={{ backgroundColor: line.color }}
@@ -307,24 +307,53 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
                     <span className="truncate text-xs text-muted-foreground">
                       {line.direction === "I" ? "Ida" : "Vuelta"} · {line.headsign}
                     </span>
-                  </span>
+                  </button>
                   <span className="flex flex-wrap gap-1">
                     {arrivals.length > 0 ? (
-                      arrivals.slice(0, SHOWN_ARRIVALS).map((arrival) => (
-                        <span
-                          key={arrival.plate}
-                          className="rounded-md bg-foreground px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-background"
-                        >
-                          {arrival.plate} · {formatEta(arrival.seconds)}
-                        </span>
-                      ))
+                      arrivals.slice(0, SHOWN_ARRIVALS).map((arrival) => {
+                        const liveBus = (live.buses[line.serviceId] ?? []).find(
+                          (item) => item.plate === arrival.plate
+                        );
+                        const label = `${arrival.plate} · ${formatEta(arrival.seconds)}`;
+                        if (!onPlanFromBus || !liveBus) {
+                          return (
+                            <span
+                              key={arrival.plate}
+                              className="rounded-md bg-foreground px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-background"
+                            >
+                              {label}
+                            </span>
+                          );
+                        }
+                        return (
+                          <button
+                            key={arrival.plate}
+                            type="button"
+                            onClick={() =>
+                              onPlanFromBus({
+                                ...liveBus,
+                                code: liveBus.code ?? line.code,
+                                color: liveBus.color ?? line.color,
+                                lineId: liveBus.lineId ?? `line-${line.code}`,
+                                direction: liveBus.direction ?? line.direction,
+                              })
+                            }
+                            aria-label={`Planificar desde ${arrival.plate}`}
+                            className="rounded-md bg-foreground px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-background transition-opacity hover:opacity-80"
+                          >
+                            {label}
+                          </button>
+                        );
+                      })
+                    ) : live.status === "loading" || live.status === "idle" ? (
+                      <span className="text-[11px] text-muted-foreground">Buscando micros…</span>
                     ) : (
                       <span className="text-[11px] text-muted-foreground">
                         Ninguna micro se acerca
                       </span>
                     )}
                   </span>
-                </button>
+                </div>
                 {alertsSupported() && (
                   <button
                     type="button"
@@ -358,65 +387,4 @@ function BusStopPanel({ stop, onClose, onSelectLine }: StopPanelProps) {
       )}
     </section>
   );
-}
-
-function useStopBuses(lines: StopLine[], onData: (data: Record<string, LiveBus[]>) => void) {
-  const [buses, setBuses] = useState<Record<string, LiveBus[]>>({});
-  const [status, setStatus] = useState<LiveBusStatus>("idle");
-  const key = lines.map((line) => line.serviceId).join("|");
-  const linesRef = useLatest(lines);
-  const onDataRef = useLatest(onData);
-  const empty = lines.length === 0;
-
-  useEffect(() => {
-    const current = linesRef.current;
-    if (current.length === 0) return;
-
-    let cancelled = false;
-
-    const load = async (initial: boolean) => {
-      if (initial) setStatus("loading");
-      const next: Record<string, LiveBus[]> = {};
-      let failed = 0;
-      let cursor = 0;
-
-      const worker = async () => {
-        while (cursor < current.length) {
-          const line = current[cursor];
-          cursor += 1;
-          try {
-            const response = await fetch(
-              `/api/live?route=${encodeURIComponent(line.code)}&direction=${line.direction}`
-            );
-            if (!response.ok) {
-              failed += 1;
-              continue;
-            }
-            const payload = (await response.json()) as { buses?: LiveBus[] };
-            next[line.serviceId] = payload.buses ?? [];
-          } catch {
-            failed += 1;
-          }
-        }
-      };
-
-      await Promise.all(Array.from({ length: Math.min(4, current.length) }, () => worker()));
-      if (cancelled) return;
-      setBuses(next);
-      setStatus(failed === current.length ? "error" : "live");
-      onDataRef.current(next);
-    };
-
-    void load(true);
-    const timer = window.setInterval(() => {
-      void load(false);
-    }, REFRESH_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [key, linesRef, onDataRef]);
-
-  return empty ? { buses: {}, status: "idle" as LiveBusStatus } : { buses, status };
 }

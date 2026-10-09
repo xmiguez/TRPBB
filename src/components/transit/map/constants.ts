@@ -1,6 +1,14 @@
-import type { LatLngExpression } from "leaflet";
+import type { Coordinates } from "@/lib/types";
 
-export const CITY_CENTER: LatLngExpression = [-36.827, -73.05];
-const CARTO_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY ?? "";
-export const CARTO_POSITRON = `https://basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
-export const CARTO_DARK_MATTER = `https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=${CARTO_KEY}`;
+export const CITY_CENTER: Coordinates = { lat: -36.827, lng: -73.05 };
+export const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? "";
+/** Closest official Mapbox styles to the old CARTO Positron / Dark Matter tiles. */
+export const MAPBOX_LIGHT_STYLE = "mapbox://styles/mapbox/light-v11";
+export const MAPBOX_DARK_STYLE = "mapbox://styles/mapbox/dark-v11";
+
+export function mapboxStyle(dark: boolean) {
+  return dark ? MAPBOX_DARK_STYLE : MAPBOX_LIGHT_STYLE;
+}
+
+export const STOP_SOURCE = "trpbb-stops";
+export const STOP_LAYER = "trpbb-stops";
