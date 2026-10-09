@@ -129,7 +129,11 @@ export function MapCanvas({
     let cancelled = false;
     const apply = (style: StyleSpecification | string) => {
       if (cancelled || mapRef.current !== instance) return;
-      instance.setStyle(style, { diff: false });
+      instance.setStyle(style, {
+        diff: false,
+        localFontFamily: undefined,
+        localIdeographFontFamily: "sans-serif",
+      });
       instance.once("style.load", () => {
         if (!satellite) applyBasemapTheme(instance, dark);
         instance.getCanvas().style.visibility = "visible";
