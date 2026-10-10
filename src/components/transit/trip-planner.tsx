@@ -936,7 +936,7 @@ function PlaceField({
   const [awaitingAddress, setAwaitingAddress] = useState(false);
   const [lastSelected, setLastSelected] = useState(selected);
   const [reporting, setReporting] = useState(false);
-  const [autofillLock, setAutofillLock] = useState(true);
+  const askRef = useRef<HTMLDivElement>(null);
 
   if (selected !== lastSelected) {
     setLastSelected(selected);
@@ -1060,6 +1060,14 @@ function PlaceField({
 
   const ask = appearance === "ask";
 
+  useEffect(() => {
+    const field = askRef.current;
+    if (!field) return;
+    const next = query.replace(/\n/g, "");
+    if ((field.textContent ?? "") === next) return;
+    field.textContent = next;
+  }, [query]);
+
   return (
     <div className={cn("group space-y-1", suggestionsAbove && "flex flex-col-reverse gap-1 space-y-0")}>
       {!ask && (
@@ -1090,44 +1098,39 @@ function PlaceField({
             </span>
           )}
           {ask ? (
-            <textarea
-              rows={1}
-              value={query}
+            <div
+              ref={askRef}
+              role="textbox"
               aria-label="Buscar"
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={showList}
-              className={cn(
-                "trpbb-no-autofill h-12 w-full resize-none overflow-hidden border-0 bg-transparent px-0 py-3 pr-2 text-base leading-tight shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent md:text-[15px]"
-              )}
-              autoComplete="off"
+              aria-multiline="false"
+              contentEditable="plaintext-only"
+              suppressContentEditableWarning
+              className="trpbb-ask-field h-12 w-full overflow-hidden bg-transparent py-3 pr-2 text-base leading-6 whitespace-nowrap outline-none"
               autoCorrect="off"
-              autoCapitalize="none"
+              autoCapitalize="off"
               spellCheck={false}
-              inputMode="search"
-              enterKeyHint="search"
+              inputMode="text"
+              enterKeyHint="go"
               data-1p-ignore="true"
               data-lpignore="true"
               data-form-type="other"
-              data-lpignore-password="true"
-              readOnly={autofillLock}
-              onPointerDown={(event) => {
-                event.currentTarget.readOnly = false;
-                setAutofillLock(false);
-              }}
-              onChange={(event) => {
-                setQuery(event.target.value.replace(/\n/g, ""));
-                setLoading(event.target.value.trim().length >= 3);
+              onInput={(event) => {
+                const next = (event.currentTarget.textContent ?? "").replace(/\n/g, "");
+                setQuery(next);
+                setLoading(next.trim().length >= 3);
                 setAwaitingAddress(false);
                 setOpen(true);
                 if (selected) onSelect(null);
               }}
               onFocus={() => {
-                setAutofillLock(false);
                 setOpen(true);
                 onFocus?.();
               }}
-              onBlur={() => setAutofillLock(true)}
+              onPaste={(event) => {
+                event.preventDefault();
+                const text = event.clipboardData.getData("text/plain").replace(/[\r\n]+/g, " ");
+                document.execCommand("insertText", false, text);
+              }}
               onKeyDown={(event) => {
                 if (event.key !== "Enter") return;
                 event.preventDefault();
