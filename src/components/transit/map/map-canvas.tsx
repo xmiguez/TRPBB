@@ -10,6 +10,12 @@ import { MapProvider } from "@/components/transit/map/map-context";
 import { useLatest } from "@/lib/use-latest";
 import { cn } from "@/lib/utils";
 
+/** Safari samples this once, on first paint. It must already be the map's land color. */
+function paintMapChrome(color: string) {
+  document.documentElement.style.backgroundColor = color;
+  document.body.style.backgroundColor = color;
+}
+
 export function MapCanvas({
   dark,
   satellite = false,
@@ -37,7 +43,9 @@ export function MapCanvas({
     let instance: mapboxgl.Map | null = null;
     let stopZoomPause: (() => void) | undefined;
     mapboxgl.accessToken = MAPBOX_TOKEN;
-    container.style.background = basemapLand(darkRef.current, satelliteRef.current);
+    const land = basemapLand(darkRef.current, satelliteRef.current);
+    container.style.background = land;
+    paintMapChrome(land);
 
     const create = async () => {
       let dark = darkRef.current;
@@ -117,8 +125,10 @@ export function MapCanvas({
   useEffect(() => {
     const instance = mapRef.current;
     const container = containerRef.current;
-    if (container) container.style.background = basemapLand(dark, satellite);
-    if (!instance) return;
+    const land = basemapLand(dark, satellite);
+    if (container) container.style.background = land;
+    paintMapChrome(land);
+    if (!instance || !container) return;
     const wanted = mapboxStyle(dark, satellite);
     if (styleRef.current === wanted) {
       if (!satellite && instance.isStyleLoaded()) applyBasemapTheme(instance, dark);

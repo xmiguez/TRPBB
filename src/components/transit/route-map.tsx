@@ -30,6 +30,8 @@ type RouteMapProps = {
   line: BusLine | null;
   variant: RouteVariant | null;
   extraServiceIds?: string[];
+  /** When false, only the stops of the planned or active trip stay on the map. */
+  showContextStops?: boolean;
   buses?: LiveBus[];
   tripPaths?: TripMapPath[];
   tripPins?: TripMapPin[];
@@ -41,7 +43,6 @@ type RouteMapProps = {
   onPickPlace?: (place: TripPlace) => void;
   onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
-  onHoldPlace?: (place: TripPlace, here?: { lat: number; lng: number } | null) => void;
   cameraToken?: string;
   /** Keep the current view; used while a guided trip is in progress. */
   freezeView?: boolean;

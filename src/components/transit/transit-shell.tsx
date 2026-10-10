@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { List, MapPin, PanelLeftClose } from "lucide-react";
+import { ChevronLeft, List, MapPin, PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NearbyStops } from "@/components/transit/nearby-stops";
 import { PeekSummary } from "@/components/transit/peek-summary";
@@ -450,18 +450,28 @@ export function TransitShell() {
     if (plate) setBusFocusToken((token) => token + 1);
   };
 
+  const stopGuide = () => {
+    setGuided(null);
+    setMode("plan");
+    setPanelOpen(true);
+  };
+
   const handleQueryChange = (value: string) => {
     setQuery(value);
     if (value.trim()) setPanelOpen(true);
   };
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-background text-foreground" style={sheetVars}>
+    <div
+      className="relative h-full overflow-hidden text-foreground max-md:fixed max-md:inset-0 max-md:bg-background"
+      style={sheetVars}
+    >
       <div ref={mapRef} className="absolute inset-0 z-0 overflow-hidden">
         <RouteMap
           line={mapLine}
           variant={mapVariant}
           extraServiceIds={extraServiceIds}
+          showContextStops={!(activeTrip && (guided || mode === "plan")) || Boolean(pickTarget)}
           buses={visibleBuses}
           tripPaths={tripPaths}
           tripPins={tripPins}
@@ -517,7 +527,6 @@ export function TransitShell() {
             }
             setPanelOpen(true);
           }}
-          onHoldPlace={guided ? undefined : startPlanToHeldPlace}
           liveOffline={live.offline}
           focusPlate={guided ? trackedPlate : focusedPlate}
           busFocusToken={busFocusToken}
@@ -526,20 +535,20 @@ export function TransitShell() {
           onStopOpen={() => {
             if (isMobile) setPanelOpen(false);
           }}
-          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}|${busFocusToken}`}
+          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}|${busFocusToken}|${panelOpen ? "open" : "closed"}`}
         />
       </div>
 
+      <div className="pointer-events-none fixed inset-0 z-10">
       {!panelOpen && !guided && (
         <button
           type="button"
           onClick={() => {
-            setMode("lines");
             setPickTarget(null);
             setPanelOpen(true);
           }}
-          className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] z-40 flex size-10 items-center justify-center rounded-full bg-background/80 text-muted-foreground shadow-md ring-1 ring-black/5 backdrop-blur-xl transition-colors hover:text-foreground dark:ring-white/10"
-          aria-label="Ver líneas"
+          className="pointer-events-auto absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] z-40 flex size-10 items-center justify-center rounded-full bg-background/80 text-muted-foreground shadow-md ring-1 ring-black/5 backdrop-blur-xl transition-colors hover:text-foreground dark:ring-white/10"
+          aria-label={mode === "plan" ? "Ver viaje" : "Ver líneas"}
         >
           <List className="size-4" />
         </button>
@@ -559,7 +568,7 @@ export function TransitShell() {
               guided={guided}
               vehicle={guideVehicle}
               compact
-              onStop={() => setGuided(null)}
+              onStop={stopGuide}
               onExpand={() => setPanelOpen(true)}
             />
           </div>
@@ -595,7 +604,7 @@ export function TransitShell() {
 
       <aside
         className={cn(
-          "z-20 flex flex-col overflow-hidden border-border/50 bg-background/80 shadow-sm backdrop-blur-2xl transition-[height,transform,opacity] duration-200",
+          "pointer-events-auto z-20 flex flex-col overflow-hidden border-border/50 bg-background/80 shadow-sm backdrop-blur-2xl transition-[height,transform,opacity] duration-200",
           "max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:rounded-t-3xl max-md:border-t",
           keyboardInset === 0 && "max-md:pb-[env(safe-area-inset-bottom)]",
           sheetOpen
@@ -637,18 +646,22 @@ export function TransitShell() {
 
         <div className={cn("flex shrink-0 items-center gap-2 px-3 pt-1 pb-1 md:pt-3", mode === "plan" && "max-md:hidden")}>
           {mode === "plan" ? (
-            <button
-              type="button"
-              disabled={Boolean(guided)}
-              onClick={() => {
-                if (guided) return;
-                setMode("lines");
-                setPickTarget(null);
-              }}
-              className="text-[13px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
-            >
-              Líneas
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={Boolean(guided)}
+                aria-label="Volver a líneas"
+                onClick={() => {
+                  if (guided) return;
+                  setMode("lines");
+                  setPickTarget(null);
+                }}
+                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+              >
+                <ChevronLeft className="size-4" />
+              </button>
+              <span className="text-[13px] font-medium">Viaje</span>
+            </>
           ) : (
             <span className="text-[13px] text-muted-foreground">Líneas</span>
           )}
@@ -670,7 +683,7 @@ export function TransitShell() {
             guided={guided}
             vehicle={guideVehicle}
             compact={false}
-            onStop={() => setGuided(null)}
+            onStop={stopGuide}
             onExpand={() => setPanelOpen(true)}
           />
         )}
@@ -816,6 +829,7 @@ export function TransitShell() {
         )}
         </div>
       </aside>
+      </div>
     </div>
   );
 }

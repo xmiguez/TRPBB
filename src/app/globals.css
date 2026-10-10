@@ -126,7 +126,9 @@
     @apply border-border outline-ring/50;
   }
   html {
-    @apply bg-background font-sans;
+    @apply font-sans;
+    /* Same hex as basemapLand() in map/helpers.ts. Safari tints the tab bar from this first paint. */
+    background-color: #f2f2ea;
     height: 100%;
     height: 100dvh;
     min-height: 100dvh;
@@ -137,7 +139,8 @@
     -webkit-text-size-adjust: 100%;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
+    background-color: #f2f2ea;
     position: fixed;
     inset: 0;
     width: 100%;
@@ -147,6 +150,23 @@
     min-height: -webkit-fill-available;
     overflow: hidden;
     overscroll-behavior: none;
+  }
+  html.dark,
+  html.dark body {
+    background-color: #0e0e0e;
+  }
+}
+
+@media (min-width: 768px) {
+  html {
+    height: 100lvh;
+    min-height: 100lvh;
+  }
+  body {
+    position: relative;
+    inset: auto;
+    height: 100lvh;
+    min-height: 100lvh;
   }
 }
 

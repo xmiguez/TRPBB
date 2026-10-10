@@ -51,6 +51,17 @@ function stopStrokePaint(): ExpressionSpecification {
   ];
 }
 
+/** Pull a route color toward white so a stop reads as a tint, not a solid dot. */
+function wash(color: string, amount: number) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(color.trim());
+  if (!match) return color;
+  const value = Number.parseInt(match[1], 16);
+  const channel = (part: number) => Math.round(part + (255 - part) * amount);
+  return `#${[channel((value >> 16) & 255), channel((value >> 8) & 255), channel(value & 255)]
+    .map((part) => part.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
 /** Stations of lines outside the bus planner (train): shown on the map, not selectable. */
 function stationStops(variant: RouteVariant): MapStop[] {
   return variant.landmarks.map((station) => ({
@@ -91,6 +102,7 @@ type StopKind = "context" | "route" | "endpoint";
 export function StopLayer({
   variant,
   extraServiceIds = NO_SERVICE_IDS,
+  showContext = true,
   color,
   selectedStopId,
   onSelect,
@@ -99,6 +111,8 @@ export function StopLayer({
 }: {
   variant: RouteVariant | null;
   extraServiceIds?: string[];
+  /** City stops that are not part of the trip. Hidden while a route is planned or underway. */
+  showContext?: boolean;
   color: string;
   selectedStopId: string | null;
   onSelect: (stop: MapStop) => void;
@@ -112,6 +126,7 @@ export function StopLayer({
   const colorRef = useLatest(color);
   const variantRef = useLatest(variant);
   const extraServiceIdsRef = useLatest(extraServiceIds);
+  const showContextRef = useLatest(showContext);
   const darkRef = useLatest(dark);
   const satelliteRef = useLatest(satellite);
   const coarse = useCoarsePointer();
@@ -172,10 +187,10 @@ export function StopLayer({
       if (trainTint && kind === "context" && !chosen) {
         return {
           radius: 4.5,
-          stroke: night ? "rgba(10,10,10,0.35)" : "rgba(255,255,255,0.7)",
-          weight: 1,
-          fill: tint,
-          fillOpacity: 0.72,
+          stroke: night ? "rgba(10,10,10,0.2)" : "rgba(255,255,255,0.4)",
+          weight: 0.75,
+          fill: wash(tint, 0.72),
+          fillOpacity: 0.4,
         };
       }
       if (chosen) {
@@ -183,52 +198,52 @@ export function StopLayer({
           radius: 8,
           stroke: night ? "#fafafa" : "#ffffff",
           weight: 1.4,
-          fill: tint,
-          fillOpacity: 0.92,
+          fill: wash(tint, 0.22),
+          fillOpacity: 0.88,
         };
       }
       if (kind === "endpoint") {
         return {
           radius: 6.5,
-          stroke: night ? "rgba(10,10,10,0.4)" : "rgba(255,255,255,0.75)",
+          stroke: night ? "rgba(10,10,10,0.28)" : "rgba(255,255,255,0.6)",
           weight: 1.15,
-          fill: tint,
-          fillOpacity: 0.78,
+          fill: wash(tint, 0.48),
+          fillOpacity: 0.62,
         };
       }
       if (kind === "route") {
         return {
           radius: 5,
-          stroke: night ? "rgba(10,10,10,0.35)" : "rgba(255,255,255,0.7)",
+          stroke: night ? "rgba(10,10,10,0.25)" : "rgba(255,255,255,0.55)",
           weight: 0.9,
-          fill: tint,
-          fillOpacity: 0.7,
+          fill: wash(tint, 0.62),
+          fillOpacity: 0.55,
         };
       }
       if (onPhoto) {
         return {
           radius: 3.75,
-          weight: 0.9,
-          stroke: "rgba(0,0,0,0.4)",
+          weight: 0.6,
+          stroke: "rgba(0,0,0,0.28)",
           fill: "#ffffff",
-          fillOpacity: 0.7,
+          fillOpacity: 0.42,
         };
       }
       if (night) {
         return {
           radius: 3.5,
-          weight: 0.75,
-          stroke: "rgba(10,10,10,0.35)",
-          fill: "#d4d4d4",
-          fillOpacity: 0.42,
+          weight: 0.5,
+          stroke: "rgba(10,10,10,0.18)",
+          fill: "#a3a3a3",
+          fillOpacity: 0.26,
         };
       }
       return {
         radius: 3.5,
-        weight: 0.8,
-        stroke: "rgba(255,255,255,0.75)",
-        fill: "#52525b",
-        fillOpacity: 0.45,
+        weight: 0.55,
+        stroke: "rgba(255,255,255,0.4)",
+        fill: "#a1a1aa",
+        fillOpacity: 0.3,
       };
     };
 
@@ -270,7 +285,7 @@ export function StopLayer({
         for (const stop of routeStopIds(serviceId)) onRoute.add(stop.id);
       }
 
-      const features = CITY_STOPS.map((stop) => {
+      const features = CITY_STOPS.flatMap((stop) => {
         const chosen = stop.id === selectedId;
         const kind: StopKind =
           stop.id === firstId || stop.id === lastId
@@ -278,6 +293,7 @@ export function StopLayer({
             : onRoute.has(stop.id)
               ? "route"
               : "context";
+        if (kind === "context" && !showContextRef.current) return [];
         const style = styleFor(kind, chosen, stop.id);
         const rank = chosen ? 3 : kind === "endpoint" ? 2 : kind === "route" ? 1 : 0;
         return {
@@ -357,6 +373,7 @@ export function StopLayer({
     colorRef,
     darkRef,
     extraServiceIdsRef,
+    showContextRef,
     onSelectRef,
     satelliteRef,
     selectedStopIdRef,
@@ -372,7 +389,7 @@ export function StopLayer({
       }
     }
     syncRef.current();
-  }, [variant, extraKey, color, selectedStopId, dark, satellite, coarse, map]);
+  }, [variant, extraKey, showContext, color, selectedStopId, dark, satellite, coarse, map]);
 
   return null;
 }

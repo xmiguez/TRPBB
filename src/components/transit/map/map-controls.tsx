@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef } from "react";
 import type { Map as MapboxMap, MapMouseEvent } from "mapbox-gl";
 import {
   boundsOf,
-  eventToCoordinates,
   frameSignature,
   latLngForVisibleView,
   lngLatDistance,
@@ -52,123 +51,6 @@ export function FlyToStop({
 }
 
 const STOP_CARD_RESERVE = 200;
-
-export function MapHold({
-  enabled,
-  onHold,
-}: {
-  enabled: boolean;
-  onHold: (lat: number, lng: number) => void;
-}) {
-  const map = useMap();
-  const onHoldRef = useLatest(onHold);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const container = map.getContainer();
-    let timer = 0;
-    let start: { x: number; y: number; event: PointerEvent } | null = null;
-    let last: PointerEvent | null = null;
-    let lastHold = 0;
-    let held = false;
-    let releaseGuard = 0;
-
-    // Lifting the finger after a hold would otherwise "tap" whatever is underneath
-    // (a stop, a bus, the map itself) and undo or hijack the point just marked.
-    const swallowClick = (event: Event) => {
-      event.stopPropagation();
-      event.preventDefault();
-      container.removeEventListener("click", swallowClick, true);
-      window.clearTimeout(releaseGuard);
-    };
-    const armClickGuard = () => {
-      container.removeEventListener("click", swallowClick, true);
-      container.addEventListener("click", swallowClick, true);
-      window.clearTimeout(releaseGuard);
-      releaseGuard = window.setTimeout(
-        () => container.removeEventListener("click", swallowClick, true),
-        600
-      );
-    };
-
-    const placeAt = (lat: number, lng: number) => {
-      const now = Date.now();
-      if (now - lastHold < 700) return;
-      lastHold = now;
-      held = true;
-      window.getSelection()?.removeAllRanges();
-      onHoldRef.current(lat, lng);
-    };
-    const clear = () => {
-      window.clearTimeout(timer);
-      timer = 0;
-      start = null;
-      last = null;
-    };
-    const pointers = new Set<number>();
-    const down = (event: PointerEvent) => {
-      pointers.add(event.pointerId);
-      if (pointers.size > 1) {
-        clear();
-        return;
-      }
-      if (event.pointerType === "mouse" && event.button !== 0) return;
-      start = { x: event.clientX, y: event.clientY, event };
-      last = event;
-      timer = window.setTimeout(() => {
-        if (!start || !last) return;
-        const point = eventToCoordinates(map, last);
-        placeAt(point.lat, point.lng);
-        if (typeof navigator !== "undefined" && navigator.vibrate) {
-          navigator.vibrate(12);
-        }
-        clear();
-      }, 450);
-    };
-    const move = (event: PointerEvent) => {
-      if (!start) return;
-      last = event;
-      if (pointers.size > 1 || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 28) {
-        clear();
-      }
-    };
-    const up = (event: PointerEvent) => {
-      pointers.delete(event.pointerId);
-      clear();
-      if (held && pointers.size === 0) {
-        held = false;
-        armClickGuard();
-      }
-    };
-    const contextMenu = (event: MapMouseEvent) => {
-      event.preventDefault();
-      placeAt(event.lngLat.lat, event.lngLat.lng);
-    };
-    const blockMenu = (event: Event) => event.preventDefault();
-
-    container.addEventListener("pointerdown", down);
-    container.addEventListener("pointermove", move);
-    container.addEventListener("pointerup", up);
-    container.addEventListener("pointercancel", up);
-    container.addEventListener("contextmenu", blockMenu);
-    container.addEventListener("selectstart", blockMenu);
-    map.on("contextmenu", contextMenu);
-    return () => {
-      clear();
-      window.clearTimeout(releaseGuard);
-      container.removeEventListener("click", swallowClick, true);
-      container.removeEventListener("selectstart", blockMenu);
-      container.removeEventListener("pointerdown", down);
-      container.removeEventListener("pointermove", move);
-      container.removeEventListener("pointerup", up);
-      container.removeEventListener("pointercancel", up);
-      container.removeEventListener("contextmenu", blockMenu);
-      map.off("contextmenu", contextMenu);
-    };
-  }, [enabled, map, onHoldRef]);
-
-  return null;
-}
 
 export function MapBackgroundClick({
   onClick,

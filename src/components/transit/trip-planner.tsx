@@ -524,9 +524,12 @@ function PlanSummary({
     ? liveRideProgress(plan, bus, now, rideProfiles[first.serviceId])
     : null;
   const notice = planNotice(plan, arrival);
-  const walkMin = plan.walkMeters >= 25 ? `${Math.max(1, Math.round(walkSeconds(plan.walkMeters) / 60))} min` : null;
+  const walkMin =
+    !expanded && plan.walkMeters >= 25
+      ? `${Math.max(1, Math.round(walkSeconds(plan.walkMeters) / 60))} min a pie`
+      : null;
   const details = [
-    arrival ? formatClock(arrival.destSeconds, arrival.computedAt) : null,
+    arrival ? `Llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
     live?.atAlight ? "bajas ya" : null,
     walkMin,
   ];
@@ -717,7 +720,7 @@ function PlanStep({
         <span className="min-w-0 flex-1 truncate text-foreground/90">{name}</span>
         {walk >= 25 && (
           <span className="shrink-0 text-[10px] text-muted-foreground/70">
-            {Math.max(1, Math.round(walkSeconds(walk) / 60))} min
+            {Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie
           </span>
         )}
       </span>

@@ -83,7 +83,10 @@ export function readSheetInsets(container: HTMLElement): SheetInsets {
   const probe = document.createElement("div");
   probe.style.cssText =
     "position:absolute;visibility:hidden;pointer-events:none;width:var(--sheet-w,0px);height:var(--sheet-h,0px)";
-  container.appendChild(probe);
+  // The shell sets the variables. The map node does not always inherit them,
+  // so measure on the element that actually publishes them.
+  const host = container.closest<HTMLElement>("[style*='--sheet-w']") ?? container;
+  host.appendChild(probe);
   const insets = { bottom: probe.offsetHeight, left: probe.offsetWidth };
   probe.remove();
   return insets;
@@ -199,12 +202,6 @@ export function mapZooming(map: MapboxMap) {
   return map.isZooming();
 }
 
-export function eventToCoordinates(map: MapboxMap, event: PointerEvent | MouseEvent): Coordinates {
-  const rect = map.getCanvas().getBoundingClientRect();
-  const ll = map.unproject([event.clientX - rect.left, event.clientY - rect.top]);
-  return { lat: ll.lat, lng: ll.lng };
-}
-
 /** False once Mapbox has torn down the style (`map.remove` / `setStyle`). */
 export function mapHasStyle(map: MapboxMap) {
   try {
@@ -226,6 +223,7 @@ export function overlayFeaturesAt(map: MapboxMap, point: PointLike): MapboxGeoJS
 const SNAP_TRANSITION = { duration: 0, delay: 0 };
 const themedStyleCache = new Map<string, StyleSpecification>();
 
+/** Keep in sync with the html/body background in globals.css. Safari samples that paint, not the canvas. */
 export function basemapLand(dark: boolean, satellite = false) {
   if (satellite) return "#1b1f1c";
   return dark ? "#0e0e0e" : "#f2f2ea";

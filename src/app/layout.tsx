@@ -39,7 +39,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} h-full overflow-hidden antialiased`}
       suppressHydrationWarning
     >
-      <body className="h-full overflow-hidden bg-background font-sans text-foreground antialiased">
+      <body className="h-full overflow-hidden font-sans text-foreground antialiased">
         <ThemeProvider
           attribute="class"
           defaultTheme="system"

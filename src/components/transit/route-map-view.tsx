@@ -18,7 +18,6 @@ import {
   MapBackgroundClick,
   MapCursor,
   MapFrame,
-  MapHold,
 } from "@/components/transit/map/map-controls";
 import { MemoRouteLine } from "@/components/transit/map/route-line";
 import type { UserLocation } from "@/components/transit/map/types";
@@ -49,6 +48,7 @@ type RouteMapViewProps = {
   line: BusLine | null;
   variant: RouteVariant | null;
   extraServiceIds?: string[];
+  showContextStops?: boolean;
   buses?: LiveBus[];
   tripPaths?: TripMapPath[];
   tripPins?: TripMapPin[];
@@ -59,7 +59,6 @@ type RouteMapViewProps = {
   onPickPlace?: (place: TripPlace) => void;
   onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
-  onHoldPlace?: (place: TripPlace, here?: { lat: number; lng: number } | null) => void;
   cameraToken?: string;
   freezeView?: boolean;
   focusPlate?: string | null;
@@ -78,6 +77,7 @@ export function RouteMapView({
   line,
   variant,
   extraServiceIds,
+  showContextStops = true,
   buses = [],
   tripPaths = [],
   tripPins = [],
@@ -88,7 +88,6 @@ export function RouteMapView({
   onPickPlace,
   onPlanFromVehicle,
   onCancelPick,
-  onHoldPlace,
   cameraToken = "city",
   freezeView = false,
   focusPlate = null,
@@ -296,15 +295,6 @@ export function RouteMapView({
     },
     [coarsePointer, onClearLine, onPickPlace, pickTarget]
   );
-  const handleHold = useCallback(
-    (lat: number, lng: number) => {
-      if (!onHoldPlace || pickIsBlocked()) return;
-      parkedStop.current = null;
-      setSelectedStop(null);
-      onHoldPlace(placeFromLatLng(lat, lng), userLocation);
-    },
-    [onHoldPlace, userLocation]
-  );
   const confirmPickAtCenter = useCallback(() => {
     if (pickIsBlocked()) return;
     const center = mapRef.current?.getCenter();
@@ -417,7 +407,6 @@ export function RouteMapView({
         />
         <BindMap mapRef={mapRef} />
         <MapBackgroundClick onClick={handleMapClick} />
-        <MapHold enabled={Boolean(onHoldPlace)} onHold={handleHold} />
         <FocusUser
           location={userLocation}
           follow={tracking && followUser}
@@ -466,6 +455,7 @@ export function RouteMapView({
         <StopLayer
           variant={variant}
           extraServiceIds={extraServiceIds}
+          showContext={showContextStops}
           color={color}
           selectedStopId={selectedStop?.id ?? null}
           onSelect={chooseStop}
