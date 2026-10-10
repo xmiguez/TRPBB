@@ -1,6 +1,6 @@
 // Offline shell: static assets and map tiles are cache-first, pages are
 // network-first with a cached fallback, and live data (/api) is never cached here.
-const VERSION = "trpbb-v4";
+const VERSION = "trpbb-v5";
 const STATIC = `${VERSION}-static`;
 const PAGES = `${VERSION}-pages`;
 const TILES = `${VERSION}-tiles`;
@@ -27,42 +27,6 @@ self.addEventListener("activate", (event) => {
         Promise.all(keys.filter((key) => !key.startsWith(VERSION)).map((key) => caches.delete(key)))
       )
       .then(() => self.clients.claim())
-  );
-});
-
-// Alerts sent by the server (see /api/cron/ingest) arrive here even with the app closed.
-self.addEventListener("push", (event) => {
-  let data = {};
-  try {
-    data = event.data ? event.data.json() : {};
-  } catch {
-    data = { body: event.data ? event.data.text() : "" };
-  }
-  event.waitUntil(
-    self.registration.showNotification(data.title || "TRPBB", {
-      body: data.body || "",
-      tag: data.tag,
-      icon: "/pwa-icon/192",
-      badge: "/pwa-icon/192",
-      data: { url: data.url || "/" },
-    })
-  );
-});
-
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const target = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href;
-  event.waitUntil(
-    (async () => {
-      const windows = await clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const client of windows) {
-        if ("navigate" in client) {
-          await client.navigate(target);
-          return client.focus();
-        }
-      }
-      return clients.openWindow(target);
-    })()
   );
 });
 

@@ -76,6 +76,7 @@ export function TransitShell() {
   useReverseLabel(destination, setDestination);
   const [, startTransition] = useTransition();
   const [cameraNonce, setCameraNonce] = useState(0);
+  const [busFocusToken, setBusFocusToken] = useState(0);
   const [focusedPlate, setFocusedPlate] = useState<string | null>(null);
   const [nearbyOpen, setNearbyOpen] = useState(false);
   const [tripTimes, setTripTimes] = useState<PlanTimes | null>(null);
@@ -97,7 +98,7 @@ export function TransitShell() {
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
-  // A push notification opens the app at `?stop=<id>`: show that stop and clean the URL.
+  // `?stop=<id>` opens that paradero and then drops the query.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const stop = findStop(params.get("stop") ?? "");
@@ -223,6 +224,13 @@ export function TransitShell() {
   const rideLive = activeTrip
     ? liveRideProgress(activeTrip, trackedVehicle, Date.now(), rideServiceId ? rideProfiles[rideServiceId] : undefined)
     : null;
+  const extraServiceIds = useMemo(
+    () =>
+      activeTrip && (guided || mode === "plan")
+        ? activeTrip.legs.map((leg) => leg.serviceId)
+        : [],
+    [activeTrip, guided, mode]
+  );
   const tripPaths = useMemo(() => {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
     return [
@@ -432,8 +440,14 @@ export function TransitShell() {
       setSelectedLineId(lineId);
       setSelectedVariantId(variant?.id ?? null);
       setFocusedPlate(plate ?? null);
+      setBusFocusToken((token) => token + 1);
       setPanelOpen(true);
     });
+  };
+
+  const focusBus = (plate: string | null) => {
+    setFocusedPlate(plate);
+    if (plate) setBusFocusToken((token) => token + 1);
   };
 
   const handleQueryChange = (value: string) => {
@@ -447,6 +461,7 @@ export function TransitShell() {
         <RouteMap
           line={mapLine}
           variant={mapVariant}
+          extraServiceIds={extraServiceIds}
           buses={visibleBuses}
           tripPaths={tripPaths}
           tripPins={tripPins}
@@ -505,12 +520,13 @@ export function TransitShell() {
           onHoldPlace={guided ? undefined : startPlanToHeldPlace}
           liveOffline={live.offline}
           focusPlate={guided ? trackedPlate : focusedPlate}
+          busFocusToken={busFocusToken}
           stopRequest={stopRequest}
           sheetKey={sheetKey}
           onStopOpen={() => {
             if (isMobile) setPanelOpen(false);
           }}
-          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}`}
+          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}|${busFocusToken}`}
         />
       </div>
 
@@ -783,7 +799,7 @@ export function TransitShell() {
                   buses={variantBuses}
                   liveStatus={selectedLine.mode === "train" ? "live" : live.status}
                   focusPlate={focusedPlate}
-                  onFocusPlate={setFocusedPlate}
+                  onFocusPlate={focusBus}
                   onPlanFrom={(bus: LiveBus) =>
                     startPlanFromVehicle(
                       placeFromVehicle(bus, {

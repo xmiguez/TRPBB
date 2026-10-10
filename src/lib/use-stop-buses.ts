@@ -66,15 +66,11 @@ async function fetchLine(line: StopLine) {
 }
 
 /** Live GPS for every service that calls at a stop. */
-export function useStopBuses(
-  lines: StopLine[],
-  onData?: (data: Record<string, LiveBus[]>) => void
-): StopBuses {
+export function useStopBuses(lines: StopLine[]): StopBuses {
   const [buses, setBuses] = useState<Record<string, LiveBus[]>>({});
   const [status, setStatus] = useState<LiveBusStatus>("idle");
   const key = lines.map((line) => line.serviceId).join("|");
   const linesRef = useLatest(lines);
-  const onDataRef = useLatest(onData);
   const empty = lines.length === 0;
 
   useEffect(() => {
@@ -124,7 +120,6 @@ export function useStopBuses(
       }
       setBuses(next);
       setStatus(failed === current.length ? "error" : "live");
-      onDataRef.current?.(next);
     };
 
     void load(true);
@@ -136,7 +131,7 @@ export function useStopBuses(
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [key, linesRef, onDataRef]);
+  }, [key, linesRef]);
 
   return empty ? { buses: {}, status: "idle" } : { buses, status };
 }

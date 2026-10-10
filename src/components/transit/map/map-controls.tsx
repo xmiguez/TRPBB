@@ -228,12 +228,15 @@ export function MapFrame({
   positions,
   cameraToken,
   skipFit = false,
+  holdCamera = false,
   paused = false,
   sheetKey = "",
 }: {
   positions: Coordinates[];
   cameraToken: string;
   skipFit?: boolean;
+  /** A bus follow owns the camera, so sheet shifts must not pan it away. */
+  holdCamera?: boolean;
   /** The camera belongs to GPS following, so framing and sheet shifts stand down. */
   paused?: boolean;
   /** Changes whenever the sheet/panel over the map opens or closes. */
@@ -244,6 +247,7 @@ export function MapFrame({
   const programmatic = useRef(false);
   const positionsRef = useLatest(positions);
   const pausedRef = useLatest(paused);
+  const holdRef = useLatest(holdCamera);
 
   useEffect(() => {
     const container = map.getContainer();
@@ -309,7 +313,7 @@ export function MapFrame({
     const insets = readSheetInsets(map.getContainer());
     const previous = lastInsets.current;
     lastInsets.current = insets;
-    if (pausedRef.current) return;
+    if (pausedRef.current || holdRef.current) return;
     if (skipFit) {
       if (!previous) return;
       const size = mapSize(map);
@@ -329,7 +333,7 @@ export function MapFrame({
     }
     userMoved.current = false;
     showPositions(positionsRef.current, true);
-  }, [map, pausedRef, positionsRef, sheetKey, showPositions, skipFit]);
+  }, [holdRef, map, pausedRef, positionsRef, sheetKey, showPositions, skipFit]);
 
   return null;
 }

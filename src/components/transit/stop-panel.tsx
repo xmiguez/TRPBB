@@ -1,27 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bell, BellRing, Flag, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Flag, X } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import type { MapStop } from "@/lib/map-stops";
-import { alertsSupported, ensureAlertPermission, showArrivalAlert } from "@/lib/arrival-alerts";
-import {
-  activeWatchesAt,
-  cancelArrivalWatch,
-  createArrivalWatch,
-  pushSupported,
-  subscribeDevice,
-} from "@/lib/push";
-import { track } from "@/lib/track";
 import { stationPassages, trainStationName } from "@/lib/scheduled-trains";
 import { arrivalsAtStop, formatEta } from "@/lib/stop-eta";
-import type { LiveBus } from "@/lib/types";
 import { useStopBuses, type StopBuses } from "@/lib/use-stop-buses";
 import { useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { useNow } from "@/lib/use-now";
-import { cn } from "@/lib/utils";
 
-const ALERT_WITHIN_S = 180;
 const SHOWN_ARRIVALS = 3;
 
 type StopPanelProps = {
@@ -116,47 +104,10 @@ function StationPanel({ stop, onClose }: { stop: MapStop; onClose: () => void })
 
 function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanelProps) {
   const lines = stop.lines;
-  const [watched, setWatched] = useState<ReadonlySet<string>>(() => new Set());
-  const [alertNotice, setAlertNotice] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
-  const [serverWatches, setServerWatches] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
-  const remoteAlerts = pushSupported();
-
-  useEffect(() => {
-    if (!remoteAlerts) return;
-    let cancelled = false;
-    void activeWatchesAt(stop.id).then((found) => {
-      if (!cancelled) setServerWatches(found);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [remoteAlerts, stop.id]);
   const now = useNow(1_000);
   const profiles = useSpeedProfiles(lines.map((line) => line.serviceId));
-
-  const handleData = useCallback(
-    (data: Record<string, LiveBus[]>) => {
-      if (watched.size === 0) return;
-      const fired: string[] = [];
-      for (const line of lines) {
-        if (!watched.has(line.serviceId)) continue;
-        const first = arrivalsAtStop(line, stop, data[line.serviceId] ?? [], Date.now(), profiles[line.serviceId])[0];
-        if (!first || first.seconds > ALERT_WITHIN_S) continue;
-        fired.push(line.serviceId);
-        void showArrivalAlert(
-          `Micro ${line.code} llegando`,
-          `${first.plate} ${formatEta(first.seconds)} de ${stop.name}`
-        );
-      }
-      if (fired.length > 0) {
-        setWatched((current) => new Set([...current].filter((id) => !fired.includes(id))));
-      }
-    },
-    [lines, profiles, stop, watched]
-  );
-  const fetched = useStopBuses(liveProp ? [] : lines, handleData);
+  const fetched = useStopBuses(liveProp ? [] : lines);
   const live = liveProp ?? fetched;
   const listedLines = useMemo(() => {
     return lines
@@ -171,71 +122,6 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
         return left.line.code.localeCompare(right.line.code, "es", { numeric: true });
       });
   }, [lines, live.buses, now, profiles, stop]);
-
-  useEffect(() => {
-    if (!liveProp || liveProp.status !== "live") return;
-    const timer = window.setTimeout(() => handleData(liveProp.buses), 0);
-    return () => window.clearTimeout(timer);
-  }, [handleData, liveProp]);
-
-  const toggleRemoteWatch = async (serviceId: string) => {
-    const existing = serverWatches[serviceId];
-    if (existing) {
-      setServerWatches((current) => {
-        const rest = { ...current };
-        delete rest[serviceId];
-        return rest;
-      });
-      await cancelArrivalWatch(existing);
-      setAlertNotice("Aviso cancelado.");
-      return true;
-    }
-    if (!(await ensureAlertPermission())) {
-      setAlertNotice("Activa las notificaciones del navegador para recibir avisos.");
-      return true;
-    }
-    try {
-      if (!(await subscribeDevice())) return false;
-      const id = await createArrivalWatch(serviceId, stop.id);
-      if (!id) return false;
-      setServerWatches((current) => ({ ...current, [serviceId]: id }));
-      track("arrival_alert_set", { line: serviceId.split("-")[0], remote: true });
-      setAlertNotice("Te avisaremos cuando falten unos 3 min, aunque cierres la app.");
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const toggleWatch = async (serviceId: string) => {
-    if (pending.has(serviceId)) return;
-    setPending((current) => new Set(current).add(serviceId));
-    try {
-      if (remoteAlerts && (await toggleRemoteWatch(serviceId))) return;
-      if (watched.has(serviceId)) {
-        setWatched((current) => new Set([...current].filter((id) => id !== serviceId)));
-        setAlertNotice("Aviso cancelado.");
-        return;
-      }
-      if (!(await ensureAlertPermission())) {
-        setAlertNotice("Activa las notificaciones del navegador para recibir avisos.");
-        return;
-      }
-      track("arrival_alert_set", { line: serviceId.split("-")[0] });
-      setAlertNotice(
-        remoteAlerts
-          ? "No se pudo activar el aviso en segundo plano. Te avisaremos a los 3 min solo mientras esta página siga abierta."
-          : "Te avisaremos cuando falten unos 3 min. Mantén esta página abierta."
-      );
-      setWatched((current) => new Set(current).add(serviceId));
-    } finally {
-      setPending((current) => {
-        const rest = new Set(current);
-        rest.delete(serviceId);
-        return rest;
-      });
-    }
-  };
 
   return (
     <section className={PANEL_CLASS}>
@@ -286,7 +172,6 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
           </li>
         ) : (
           listedLines.map(({ line, arrivals }) => {
-            const isWatched = watched.has(line.serviceId) || Boolean(serverWatches[line.serviceId]);
             return (
               <li key={line.serviceId} className="flex items-start gap-1">
                 <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1.5">
@@ -345,37 +230,11 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
                     )}
                   </span>
                 </div>
-                {alertsSupported() && (
-                  <button
-                    type="button"
-                    onClick={() => void toggleWatch(line.serviceId)}
-                    aria-pressed={isWatched}
-                    aria-busy={pending.has(line.serviceId)}
-                    aria-label={
-                      isWatched
-                        ? `Cancelar aviso de la ${line.code}`
-                        : `Avisarme cuando llegue la ${line.code}`
-                    }
-                    className={cn(
-                      "mt-1 flex flex-col items-center gap-0.5 rounded-md p-1.5 transition-colors duration-200 hover:bg-muted max-md:p-2.5",
-                      isWatched ? "bg-foreground/10 text-foreground" : "text-muted-foreground",
-                      pending.has(line.serviceId) && "animate-pulse"
-                    )}
-                  >
-                    {isWatched ? <BellRing className="size-3.5" /> : <Bell className="size-3.5" />}
-                    {isWatched && <span className="text-[9px] font-semibold leading-none">Activo</span>}
-                  </button>
-                )}
               </li>
             );
           })
         )}
       </ul>
-      {alertNotice && (
-        <p className="border-t border-border/70 px-3 py-2 text-[11px] text-muted-foreground">
-          {alertNotice}
-        </p>
-      )}
     </section>
   );
 }

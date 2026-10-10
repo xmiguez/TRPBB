@@ -15,3 +15,4 @@ export function mapboxStyle(dark: boolean, satellite = false) {
 
 export const STOP_SOURCE = "trpbb-stops";
 export const STOP_LAYER = "trpbb-stops";
+export const STOP_CONTEXT_LAYER = "trpbb-stops-context";

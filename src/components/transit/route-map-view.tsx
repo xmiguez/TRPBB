@@ -48,6 +48,7 @@ import { StopLayer } from "@/components/transit/map/stop-layer";
 type RouteMapViewProps = {
   line: BusLine | null;
   variant: RouteVariant | null;
+  extraServiceIds?: string[];
   buses?: LiveBus[];
   tripPaths?: TripMapPath[];
   tripPins?: TripMapPin[];
@@ -62,6 +63,7 @@ type RouteMapViewProps = {
   cameraToken?: string;
   freezeView?: boolean;
   focusPlate?: string | null;
+  busFocusToken?: number;
   /** The route query is failing: buses on screen are the last known positions. */
   liveOffline?: boolean;
   /** Opens a stop's panel and centres the map on it; a new `nonce` repeats the action. */
@@ -75,6 +77,7 @@ type RouteMapViewProps = {
 export function RouteMapView({
   line,
   variant,
+  extraServiceIds,
   buses = [],
   tripPaths = [],
   tripPins = [],
@@ -89,6 +92,7 @@ export function RouteMapView({
   cameraToken = "city",
   freezeView = false,
   focusPlate = null,
+  busFocusToken = 0,
   liveOffline = false,
   stopRequest = null,
   sheetKey = "",
@@ -190,6 +194,13 @@ export function RouteMapView({
     ignorePickUntil.current = Date.now() + 600;
   }, []);
   const pickIsBlocked = () => Date.now() < ignorePickUntil.current;
+  const followedKey = useRef("");
+  const busOnMap = Boolean(focusPlate && mapBuses.some((bus) => bus.plate === focusPlate));
+  const followKey = `${busFocusToken}:${focusPlate ?? ""}`;
+  if (busOnMap) followedKey.current = followKey;
+  // A missed GPS fix must not drop the lock and reframe the whole route.
+  const followBus =
+    Boolean(focusPlate) && !freezeView && (busOnMap || followedKey.current === followKey);
 
   useEffect(() => {
     if (!pickGuard) return;
@@ -392,7 +403,8 @@ export function RouteMapView({
         <MapFrame
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
-          skipFit={Boolean(focusPlate) || freezeView}
+          skipFit={freezeView || followBus}
+          holdCamera={followBus}
           paused={tracking && followUser}
           sheetKey={sheetKey}
         />
@@ -422,6 +434,9 @@ export function RouteMapView({
           color={color}
           dark={darkMap || satellite}
           focusPlate={focusPlate}
+          focusToken={busFocusToken}
+          trackFocus={Boolean(focusPlate) && !freezeView}
+          sheetKey={sheetKey}
           picking={Boolean(pickTarget)}
           onOpen={openBusRoute}
           onPlanFrom={onPlanFromVehicle ? planFromVehicle : undefined}
@@ -450,6 +465,7 @@ export function RouteMapView({
         ))}
         <StopLayer
           variant={variant}
+          extraServiceIds={extraServiceIds}
           color={color}
           selectedStopId={selectedStop?.id ?? null}
           onSelect={chooseStop}

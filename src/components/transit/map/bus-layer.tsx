@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Marker, Popup } from "mapbox-gl";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
 import { createBusGlider, startBusGlider } from "@/components/transit/map/bus-glide";
-import { latLngForVisibleView, readableRouteColor } from "@/components/transit/map/helpers";
+import { latLngForVisibleView, lngLatDistance, mapHasStyle, readableRouteColor } from "@/components/transit/map/helpers";
 import { isUserZooming, trackHtmlMarker } from "@/components/transit/map/html-markers";
 import { useViewport } from "@/components/transit/map/hooks";
 import { useMap } from "@/components/transit/map/map-context";
@@ -28,6 +28,9 @@ export function LiveBusLayer({
   color,
   dark,
   focusPlate,
+  focusToken = 0,
+  trackFocus = false,
+  sheetKey = "",
   picking,
   onOpen,
   onPlanFrom,
@@ -41,6 +44,11 @@ export function LiveBusLayer({
   color: string;
   dark: boolean;
   focusPlate: string | null;
+  /** Bumped when the user picks a line or a bus, so the camera starts over. */
+  focusToken?: number;
+  /** Keep the chosen bus in the visible center until the user pans. */
+  trackFocus?: boolean;
+  sheetKey?: string;
   picking?: boolean;
   onOpen: (bus: LiveBus) => void;
   onPlanFrom?: (bus: LiveBus) => void;
@@ -50,8 +58,10 @@ export function LiveBusLayer({
   const variantDirection = variant?.id.endsWith("-R") ? "R" : variant ? "I" : null;
   const routedBuses = useMemo(() => {
     if (fleetMode || labelWithLine || !variantDirection) return buses;
-    return buses.filter((bus) => bus.direction === variantDirection);
-  }, [buses, fleetMode, labelWithLine, variantDirection]);
+    return buses.filter(
+      (bus) => bus.plate === focusPlate || bus.direction === variantDirection
+    );
+  }, [buses, fleetMode, focusPlate, labelWithLine, variantDirection]);
   const serviceIds = useMemo(() => {
     const ids = new Set<string>();
     if (variant) ids.add(variant.id);
@@ -79,7 +89,13 @@ export function LiveBusLayer({
 
   return (
     <>
-      <FocusBus plate={focusPlate} bus={focusedBus} />
+      <FocusBus
+        plate={focusPlate}
+        bus={focusedBus}
+        track={trackFocus}
+        token={focusToken}
+        sheetKey={sheetKey}
+      />
       {visibleBuses.map((bus) => (
         <LiveBusMarker
           key={bus.plate}
@@ -260,27 +276,91 @@ function useGlide(markerRef: RefObject<Marker | null>, bus: PredictedBus) {
   useEffect(() => startBusGlider(gliderRef.current), []);
 }
 
+const FOLLOW_ZOOM = 15;
+const FOLLOW_CATCHUP_M = 12;
+
 function FocusBus({
   plate,
   bus,
+  track,
+  token,
+  sheetKey,
 }: {
   plate: string | null;
   bus: LiveBus | null;
+  track: boolean;
+  token: number;
+  sheetKey: string;
 }) {
   const map = useMap();
   const seen = useRef("");
+  const tracking = useRef(false);
+  const programmatic = useRef(false);
+  const locked = useRef("");
+  const sheet = useRef("");
+  const moveGen = useRef(0);
+
+  useEffect(() => {
+    const release = (event: { originalEvent?: Event }) => {
+      if (!event.originalEvent) return;
+      tracking.current = false;
+      programmatic.current = false;
+      moveGen.current += 1;
+    };
+    map.on("dragstart", release);
+    return () => {
+      map.off("dragstart", release);
+    };
+  }, [map]);
 
   useEffect(() => {
     if (!plate) {
       seen.current = "";
+      tracking.current = false;
+      locked.current = "";
       return;
     }
-    if (!bus || bus.plate !== plate || seen.current === plate) return;
-    seen.current = plate;
-    const zoom = Math.max(map.getZoom(), 15);
+    if (!bus || bus.plate !== plate || !mapHasStyle(map)) return;
+
+    if (!track) {
+      if (seen.current === plate) return;
+      seen.current = plate;
+      const zoom = Math.max(map.getZoom(), FOLLOW_ZOOM);
+      const target = latLngForVisibleView(map, bus, zoom);
+      map.flyTo({ center: [target.lng, target.lat], zoom, duration: 450 });
+      return;
+    }
+
+    const key = `${token}:${plate}`;
+    const introduced = locked.current !== key;
+    if (introduced) tracking.current = true;
+    if (!tracking.current) return;
+    if (map.isZooming() || (map.isMoving() && !programmatic.current)) return;
+
+    const sheetChanged = sheet.current !== sheetKey;
+    const zoom = introduced ? Math.max(map.getZoom(), FOLLOW_ZOOM) : map.getZoom();
     const target = latLngForVisibleView(map, bus, zoom);
-    map.flyTo({ center: [target.lng, target.lat], zoom, duration: 450 });
-  }, [bus, map, plate]);
+    const here = map.getCenter();
+    const distance = lngLatDistance({ lat: here.lat, lng: here.lng }, target);
+    if (!introduced && !sheetChanged && distance < FOLLOW_CATCHUP_M) return;
+    sheet.current = sheetKey;
+    if (introduced) locked.current = key;
+
+    const gen = ++moveGen.current;
+    programmatic.current = true;
+    const release = () => {
+      if (moveGen.current !== gen) return;
+      programmatic.current = false;
+    };
+    map.once("moveend", release);
+    window.setTimeout(release, 800);
+    const center: [number, number] = [target.lng, target.lat];
+    if (introduced || sheetChanged) {
+      map.flyTo({ center, zoom, duration: 650 });
+      return;
+    }
+    map.easeTo({ center, duration: 450 });
+  }, [bus, map, plate, sheetKey, token, track]);
 
   return null;
 }
