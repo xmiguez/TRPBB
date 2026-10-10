@@ -19,7 +19,7 @@ const RouteMapView = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-full w-full items-center justify-center bg-muted text-sm text-muted-foreground">
+      <div className="flex h-full w-full items-center justify-center bg-[#f2f2ea] text-sm text-muted-foreground dark:bg-[#0e0e0e]">
         Cargando mapa…
       </div>
     ),

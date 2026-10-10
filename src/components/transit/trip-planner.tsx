@@ -1066,6 +1066,10 @@ function PlaceField({
   useEffect(() => {
     const field = askRef.current;
     if (!field) return;
+    field.setAttribute("autocomplete", "off");
+    field.setAttribute("autocorrect", "off");
+    field.setAttribute("autocapitalize", "off");
+    field.setAttribute("spellcheck", "false");
     const next = query.replace(/\n/g, "");
     if ((field.textContent ?? "") === next) return;
     field.textContent = next;
@@ -1096,24 +1100,22 @@ function PlaceField({
         )}
         <div className="relative min-w-0 flex-1">
           {ask && query.length === 0 && (
-            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center text-[15px] text-muted-foreground md:text-[15px]">
-              {placeholder}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 flex items-center text-[15px] text-muted-foreground md:text-[15px]"
+            >
+              {placeholder.replace(/[a-záéíóúñ]/gi, (char, index) =>
+                index > 0 ? `\u200c${char}` : char
+              )}
             </span>
           )}
           {ask ? (
             <div
               ref={askRef}
-              role="textbox"
-              aria-label="Buscar"
-              aria-multiline="false"
-              contentEditable="plaintext-only"
+              contentEditable
               suppressContentEditableWarning
               className="trpbb-ask-field h-12 w-full overflow-hidden bg-transparent py-3 pr-2 text-base leading-6 whitespace-nowrap outline-none"
-              autoCorrect="off"
-              autoCapitalize="off"
               spellCheck={false}
-              inputMode="text"
-              enterKeyHint="go"
               data-1p-ignore="true"
               data-lpignore="true"
               data-form-type="other"

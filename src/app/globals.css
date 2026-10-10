@@ -179,10 +179,17 @@
   }
 }
 
-/* Safari otherwise paints a Contacts / AutoFill control inside search fields. */
-.trpbb-no-autofill::-webkit-contacts-auto-fill-button,
-.trpbb-no-autofill::-webkit-credentials-auto-fill-button,
-.trpbb-no-autofill::-webkit-caps-lock-indicator {
+/* Plain text editor. role=textbox makes iOS Safari offer Contact AutoFill. */
+.trpbb-ask-field {
+  -webkit-user-modify: read-write-plaintext-only;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+input::-webkit-contacts-auto-fill-button,
+input::-webkit-credentials-auto-fill-button,
+textarea::-webkit-contacts-auto-fill-button,
+textarea::-webkit-credentials-auto-fill-button {
   visibility: hidden;
   display: none !important;
   pointer-events: none;
@@ -190,6 +197,28 @@
   width: 0;
   height: 0;
   margin: 0;
+  opacity: 0;
+}
+
+/* iPhone Safari ignores a full-screen fixed layer. It samples a short fixed bar
+   at the screen edge and paints that color into the browser chrome. */
+.trpbb-safari-edge {
+  position: fixed;
+  right: 0;
+  left: 0;
+  z-index: 5;
+  height: 12px;
+  background: var(--map-land, #f2f2ea);
+  pointer-events: auto;
+}
+.trpbb-safari-edge-top {
+  top: 0;
+}
+.trpbb-safari-edge-bottom {
+  bottom: 0;
+}
+.dark .trpbb-safari-edge {
+  background: var(--map-land, #0e0e0e);
 }
 
 .trpbb-map,

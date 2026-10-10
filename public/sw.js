@@ -1,6 +1,6 @@
 // Offline shell: static assets and map tiles are cache-first, pages are
 // network-first with a cached fallback, and live data (/api) is never cached here.
-const VERSION = "trpbb-v5";
+const VERSION = "trpbb-v6";
 const STATIC = `${VERSION}-static`;
 const PAGES = `${VERSION}-pages`;
 const TILES = `${VERSION}-tiles`;
@@ -12,6 +12,10 @@ async function trimTiles(cache) {
   const extra = keys.length - MAX_TILES;
   for (let i = 0; i < extra; i += 1) await cache.delete(keys[i]);
 }
+
+self.addEventListener("message", (event) => {
+  if (event.data === "skip-waiting") self.skipWaiting();
+});
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

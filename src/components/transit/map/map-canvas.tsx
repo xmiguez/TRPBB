@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
 
 /** Safari samples this once, on first paint. It must already be the map's land color. */
 function paintMapChrome(color: string) {
-  document.documentElement.style.backgroundColor = color;
+  const root = document.documentElement;
+  root.style.backgroundColor = color;
+  root.style.setProperty("--map-land", color);
   document.body.style.backgroundColor = color;
 }
 

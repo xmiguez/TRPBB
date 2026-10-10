@@ -149,14 +149,14 @@ export function StopLayer({
         data: { type: "FeatureCollection", features: [] },
         promoteId: "id",
       });
+      const layout = { "circle-sort-key": ["get", "rank"] as ExpressionSpecification };
       const paint = {
-        "circle-sort-key": ["get", "rank"] as const,
         "circle-radius": stopRadiusPaint(coarseRef.current ? TOUCH_SCALE : 1),
         "circle-color": ["get", "fill"] as ExpressionSpecification,
         "circle-stroke-width": stopStrokePaint(),
         "circle-stroke-color": ["get", "stroke"] as ExpressionSpecification,
         "circle-opacity": ["get", "fillOpacity"] as ExpressionSpecification,
-          "circle-stroke-opacity": 0.7,
+        "circle-stroke-opacity": 0.7,
       };
       if (!map.getLayer(STOP_CONTEXT_LAYER)) {
         map.addLayer({
@@ -165,6 +165,7 @@ export function StopLayer({
           source: STOP_SOURCE,
           minzoom: CONTEXT_ZOOM,
           filter: ["==", ["get", "kind"], "context"],
+          layout,
           paint,
         });
       }
@@ -174,6 +175,7 @@ export function StopLayer({
           type: "circle",
           source: STOP_SOURCE,
           filter: ["!=", ["get", "kind"], "context"],
+          layout,
           paint,
         });
       }

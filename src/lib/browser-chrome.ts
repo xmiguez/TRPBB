@@ -1,5 +1,5 @@
-/** Hex of `--background`, for `theme-color` / PWA chrome (metas do not accept oklch). */
+/** Map land color. iPhone Safari still tints its bars from `theme-color`. Keep in sync with `basemapLand`. */
 export const BROWSER_CHROME = {
-  light: "#fcfdff",
-  dark: "#0a0a0a",
+  light: "#f2f2ea",
+  dark: "#0e0e0e",
 } as const;
