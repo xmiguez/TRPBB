@@ -158,6 +158,19 @@
   }
 }
 
+/* Safari otherwise paints a Contacts / AutoFill control inside search fields. */
+.trpbb-no-autofill::-webkit-contacts-auto-fill-button,
+.trpbb-no-autofill::-webkit-credentials-auto-fill-button,
+.trpbb-no-autofill::-webkit-caps-lock-indicator {
+  visibility: hidden;
+  display: none !important;
+  pointer-events: none;
+  position: absolute;
+  width: 0;
+  height: 0;
+  margin: 0;
+}
+
 .trpbb-map,
 .mapboxgl-map,
 .trpbb-map .mapboxgl-canvas-container,

@@ -121,9 +121,11 @@ export function TripPlanner({
   const hiddenCount = plans.length - operating.length;
   const plannedFor = useRef("");
   const followNearest = useRef(true);
+  const framedPlan = useRef("");
 
   useEffect(() => {
     followNearest.current = true;
+    framedPlan.current = "";
   }, [searchKey]);
 
   useEffect(() => {
@@ -134,9 +136,15 @@ export function TripPlanner({
 
   useEffect(() => {
     if (!followNearest.current) return;
-    onSelect(ranked[0] ?? null);
+    const next = ranked[0] ?? null;
+    const frameKey = next ? `${searchKey}:${next.id}` : "";
+    // The list passes focusMap when a card is chosen. The automatic first result
+    // has to do the same, once per plan, or the route stays where the search left the camera.
+    const focusMap = Boolean(frameKey && framedPlan.current !== frameKey);
+    if (focusMap) framedPlan.current = frameKey;
+    onSelect(next, focusMap);
     if (arrivals.ready) followNearest.current = false;
-  }, [arrivals.ready, onSelect, ranked]);
+  }, [arrivals.ready, onSelect, ranked, searchKey]);
 
   const shareTrip = async () => {
     track("trip_shared");
@@ -928,6 +936,7 @@ function PlaceField({
   const [awaitingAddress, setAwaitingAddress] = useState(false);
   const [lastSelected, setLastSelected] = useState(selected);
   const [reporting, setReporting] = useState(false);
+  const [autofillLock, setAutofillLock] = useState(true);
 
   if (selected !== lastSelected) {
     setLastSelected(selected);
@@ -1074,54 +1083,92 @@ function PlaceField({
             {letter}
           </span>
         )}
-        <form
-          className="relative min-w-0 flex-1"
-          autoComplete="off"
-          action=""
-          method="post"
-          role={ask ? "search" : undefined}
-          onSubmit={(event) => event.preventDefault()}
-        >
-          <Input
-            type={ask ? "search" : "text"}
-            name={ask ? "trpbb-q" : undefined}
-            id={ask ? "trpbb-q" : undefined}
-            value={query}
-            placeholder={placeholder}
-            aria-label={label}
-            role={ask ? "combobox" : undefined}
-            aria-autocomplete={ask ? "list" : undefined}
-            aria-expanded={ask ? showList : undefined}
-            className={cn(
-              "h-10 border-border/50 bg-muted/40 px-3 pr-9 text-base shadow-none md:text-sm",
-              ask && "h-12 border-0 bg-transparent px-0 pr-2 text-base shadow-none placeholder:text-muted-foreground focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent md:text-[15px] [&::-webkit-search-cancel-button]:hidden"
-            )}
-            autoComplete={ask ? "nope" : "off"}
-            autoCorrect="off"
-            autoCapitalize="none"
-            inputMode="search"
-            spellCheck={false}
-            enterKeyHint="search"
-            data-1p-ignore="true"
-            data-lpignore="true"
-            data-form-type="other"
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setLoading(event.target.value.trim().length >= 3);
-              setAwaitingAddress(false);
-              setOpen(true);
-              if (selected) onSelect(null);
-            }}
-            onFocus={() => {
-              setOpen(true);
-              onFocus?.();
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "Enter" || visible.length === 0) return;
-              event.preventDefault();
-              pick(visible[0]);
-            }}
-          />
+        <div className="relative min-w-0 flex-1">
+          {ask && query.length === 0 && (
+            <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center text-[15px] text-muted-foreground md:text-[15px]">
+              {placeholder}
+            </span>
+          )}
+          {ask ? (
+            <textarea
+              rows={1}
+              value={query}
+              aria-label="Buscar"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={showList}
+              className={cn(
+                "trpbb-no-autofill h-12 w-full resize-none overflow-hidden border-0 bg-transparent px-0 py-3 pr-2 text-base leading-tight shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent md:text-[15px]"
+              )}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              inputMode="search"
+              enterKeyHint="search"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-form-type="other"
+              data-lpignore-password="true"
+              readOnly={autofillLock}
+              onPointerDown={(event) => {
+                event.currentTarget.readOnly = false;
+                setAutofillLock(false);
+              }}
+              onChange={(event) => {
+                setQuery(event.target.value.replace(/\n/g, ""));
+                setLoading(event.target.value.trim().length >= 3);
+                setAwaitingAddress(false);
+                setOpen(true);
+                if (selected) onSelect(null);
+              }}
+              onFocus={() => {
+                setAutofillLock(false);
+                setOpen(true);
+                onFocus?.();
+              }}
+              onBlur={() => setAutofillLock(true)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                if (visible.length === 0) return;
+                pick(visible[0]);
+              }}
+            />
+          ) : (
+            <Input
+              type="text"
+              value={query}
+              placeholder={placeholder}
+              aria-label={label}
+              className="trpbb-no-autofill h-10 border-border/50 bg-muted/40 px-3 pr-9 text-base shadow-none md:text-sm"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              inputMode="search"
+              spellCheck={false}
+              enterKeyHint="search"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-form-type="other"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setLoading(event.target.value.trim().length >= 3);
+                setAwaitingAddress(false);
+                setOpen(true);
+                if (selected) onSelect(null);
+              }}
+              onFocus={() => {
+                setOpen(true);
+                onFocus?.();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter" || visible.length === 0) return;
+                event.preventDefault();
+                pick(visible[0]);
+              }}
+            />
+          )}
           {searching && (
             <Loader2
               role="status"
@@ -1129,7 +1176,7 @@ function PlaceField({
               className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
             />
           )}
-        </form>
+        </div>
         <button
           type="button"
           onClick={onPick}
