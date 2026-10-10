@@ -10,7 +10,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ChevronDown, ChevronUp, MapPin, PanelLeftClose } from "lucide-react";
+import { List, MapPin, PanelLeftClose } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NearbyStops } from "@/components/transit/nearby-stops";
 import { PeekSummary } from "@/components/transit/peek-summary";
@@ -19,7 +19,7 @@ import { RouteList } from "@/components/transit/route-list";
 import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripGuide, type GuidedTrip } from "@/components/transit/trip-guide";
-import { TripPlanner } from "@/components/transit/trip-planner";
+import { DestinationAsk, TripPlanner } from "@/components/transit/trip-planner";
 import { placeFromGps, placeFromVehicle } from "@/components/transit/map/helpers";
 import { acquireFix } from "@/lib/geolocation";
 import { findStop, type MapStop } from "@/lib/map-stops";
@@ -43,10 +43,9 @@ import { MAX_WALK_METERS, MIN_WALK_METERS, midpointOf } from "@/lib/walk-route";
 const WALK_COLOR = "#475569";
 // Heights of the phone bottom sheet; the Tailwind classes on the aside must match.
 const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
-const SHEET_PLAN_HEIGHT = "min(58dvh, 36rem)";
-const SHEET_PEEK_HEIGHT = "calc(8.25rem + env(safe-area-inset-bottom))";
-const SHEET_PEEK_TRIP_HEIGHT = "calc(11rem + env(safe-area-inset-bottom))";
-const SIDE_PANEL_WIDTH = "22.75rem";
+const SHEET_PLAN_HEIGHT = "calc(13.75rem + env(safe-area-inset-bottom))";
+const SHEET_GUIDE_HEIGHT = "calc(6.25rem + env(safe-area-inset-bottom))";
+const SIDE_PANEL_WIDTH = "20.75rem";
 const SWIPE_PX = 24;
 
 export function TransitShell() {
@@ -58,13 +57,13 @@ export function TransitShell() {
   );
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [panelChoice, setPanelChoice] = useState<boolean | null>(null);
-  const panelOpen = panelChoice ?? !isMobile;
+  const panelOpen = panelChoice ?? false;
   const setPanelOpen = useCallback(
     (value: boolean | ((open: boolean) => boolean)) =>
       setPanelChoice((choice) =>
-        typeof value === "function" ? value(choice ?? !isMobile) : value
+        typeof value === "function" ? value(choice ?? false) : value
       ),
-    [isMobile]
+    []
   );
   const [mode, setMode] = useState<"lines" | "plan">("lines");
   const [trip, setTrip] = useState<TripPlan | null>(null);
@@ -354,7 +353,7 @@ export function TransitShell() {
             })
           : null;
   const sheetVars = {
-    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : mode === "plan" && trip && !guideShown ? SHEET_PEEK_TRIP_HEIGHT : SHEET_PEEK_HEIGHT,
+    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : guideShown ? SHEET_GUIDE_HEIGHT : "0px",
     "--sheet-w": !isMobile && panelOpen ? SIDE_PANEL_WIDTH : "0px",
   } as CSSProperties;
   const sheetKey = isMobile ? (sheetOpen ? `sheet-open-${mode}` : "sheet-peek") : panelOpen ? "side-open" : "side-closed";
@@ -463,7 +462,7 @@ export function TransitShell() {
                   });
                 }
           }
-          pickTarget={guided || mode !== "plan" ? null : pickTarget}
+          pickTarget={guided ? null : pickTarget}
           pickGuard={pickGuard}
           onPlanFromVehicle={guided ? undefined : startPlanFromVehicle}
           freezeView={Boolean(guided)}
@@ -476,6 +475,10 @@ export function TransitShell() {
                 return;
               }
             } else if (pickTarget === "destination") {
+              if (mode !== "plan") {
+                startPlanToHeldPlace(place);
+                return;
+              }
               setDestination(place);
               if (!origin) {
                 setPickTarget("origin");
@@ -499,7 +502,6 @@ export function TransitShell() {
             setPanelOpen(true);
           }}
           onHoldPlace={guided ? undefined : startPlanToHeldPlace}
-          holdHint={!guided && !destination}
           liveOffline={live.offline}
           focusPlate={guided ? trackedPlate : focusedPlate}
           stopRequest={stopRequest}
@@ -511,15 +513,67 @@ export function TransitShell() {
         />
       </div>
 
-      {!panelOpen && (
+      {!panelOpen && !guided && (
         <button
           type="button"
-          onClick={() => setPanelOpen(true)}
-          className="absolute top-3 left-3 z-30 hidden h-10 items-center rounded-full border border-border/50 bg-background/70 px-4 text-sm font-semibold tracking-tight shadow-sm backdrop-blur-xl transition-colors hover:bg-background/90 md:flex"
-          aria-label="Abrir panel"
+          onClick={() => {
+            setMode("lines");
+            setPickTarget(null);
+            setPanelOpen(true);
+          }}
+          className="absolute top-[max(0.75rem,env(safe-area-inset-top))] left-[max(0.75rem,env(safe-area-inset-left))] z-40 flex size-10 items-center justify-center rounded-full bg-background/80 text-muted-foreground shadow-md ring-1 ring-black/5 backdrop-blur-xl transition-colors hover:text-foreground dark:ring-white/10"
+          aria-label="Ver líneas"
         >
-          TRPBB
+          <List className="size-4" />
         </button>
+      )}
+
+      {guided && !panelOpen && (
+        <div
+          className={cn(
+            "pointer-events-none absolute z-30 transition-[bottom] duration-200",
+            "inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] flex justify-center",
+            "md:inset-x-0 md:top-4 md:bottom-auto"
+          )}
+        >
+          <div className="pointer-events-auto w-full overflow-hidden rounded-full bg-background shadow-md ring-1 ring-black/10 md:w-[min(28rem,calc(100%-3rem))] dark:ring-white/15">
+            <TripGuide
+              key={guided.plan.id}
+              guided={guided}
+              vehicle={guideVehicle}
+              compact
+              onStop={() => setGuided(null)}
+              onExpand={() => setPanelOpen(true)}
+            />
+          </div>
+        </div>
+      )}
+
+      {!guided && !pickTarget && (mode === "lines" || (isMobile && !sheetOpen)) && (
+        <div
+          className={cn(
+            "pointer-events-none absolute z-30 transition-[bottom] duration-200",
+            "right-[3.75rem] bottom-[calc(var(--sheet-h,0px)+0.75rem)] left-3",
+            "md:inset-x-0 md:top-4 md:bottom-auto md:flex md:justify-center md:pl-[var(--sheet-w,0px)]"
+          )}
+          style={
+            isMobile && keyboardInset > 0
+              ? { bottom: keyboardInset + 12 }
+              : undefined
+          }
+        >
+          <div className="pointer-events-auto w-full md:w-[min(28rem,calc(100%-var(--sheet-w,0px)-3rem))]">
+            <DestinationAsk
+              picking={false}
+              suggestionsAbove={isMobile}
+              onPick={() => {
+                setPickTarget("destination");
+                setPanelOpen(false);
+              }}
+              onSelect={startPlanToHeldPlace}
+            />
+          </div>
+        </div>
       )}
 
       <aside
@@ -529,16 +583,16 @@ export function TransitShell() {
           keyboardInset === 0 && "max-md:pb-[env(safe-area-inset-bottom)]",
           sheetOpen
             ? mode === "plan"
-              ? "max-md:h-[min(58dvh,36rem)]"
+              ? "max-md:h-[calc(13.75rem+env(safe-area-inset-bottom))]"
               : "max-md:h-[min(50dvh,32rem)]"
-            : "max-md:h-[calc(8.25rem+env(safe-area-inset-bottom))]",
-          "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),22rem)] md:rounded-2xl md:border",
+            : "max-md:pointer-events-none max-md:h-0 max-md:border-transparent max-md:opacity-0",
+          "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),20rem)] md:rounded-2xl md:border-border/30 md:shadow-md md:ring-1 md:ring-black/5 md:dark:ring-white/10",
           panelOpen
             ? "md:translate-x-0 md:opacity-100"
             : "md:pointer-events-none md:-translate-x-[calc(100%+1.5rem)] md:opacity-0"
         )}
         style={
-          keyboardInset > 0
+          keyboardInset > 0 && sheetOpen
             ? {
                 bottom: keyboardInset,
                 height: `min(34rem, calc(100dvh - ${keyboardInset}px))`,
@@ -549,7 +603,7 @@ export function TransitShell() {
       >
         <button
           type="button"
-          className="flex h-6 w-full shrink-0 touch-none items-center justify-center md:hidden"
+          className="flex h-5 w-full shrink-0 touch-none items-center justify-center md:hidden"
           aria-label={sheetOpen ? "Reducir panel" : "Ampliar panel"}
           onPointerDown={handleSwipeStart}
           onPointerUp={handleSwipeEnd}
@@ -564,76 +618,41 @@ export function TransitShell() {
           <span className="h-1 w-10 rounded-full bg-foreground/25" />
         </button>
 
-        <div className="flex shrink-0 items-center gap-1 px-2.5 pb-1.5 md:pt-2.5">
-          <div className="flex min-w-0 flex-1 rounded-md bg-muted/50 p-0.5 text-[13px] font-medium">
+        <div className={cn("flex shrink-0 items-center gap-2 px-3 pt-1 pb-1 md:pt-3", mode === "plan" && "max-md:hidden")}>
+          {mode === "plan" ? (
             <button
               type="button"
               disabled={Boolean(guided)}
               onClick={() => {
                 if (guided) return;
                 setMode("lines");
-                setPanelOpen(true);
+                setPickTarget(null);
               }}
-              className={cn(
-                "flex-1 rounded px-2 py-2 transition-colors md:py-1",
-                mode === "lines"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-                guided && "opacity-40"
-              )}
+              className="text-[13px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
             >
               Líneas
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode("plan");
-                setPanelOpen(true);
-              }}
-              className={cn(
-                "flex-1 rounded px-2 py-2 transition-colors md:py-1",
-                mode === "plan"
-                  ? "bg-background text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <span className="md:hidden">Ir</span>
-              <span className="hidden md:inline">Planificar</span>
-            </button>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={panelOpen ? "Cerrar panel" : "Abrir panel"}
-            className="md:hidden"
-            onClick={() => setPanelOpen((open) => !open)}
-          >
-            {panelOpen ? (
-              <ChevronDown className="size-4" />
-            ) : (
-              <ChevronUp className="size-4" />
-            )}
-          </Button>
+          ) : (
+            <span className="text-[13px] text-muted-foreground">Líneas</span>
+          )}
+          <span className="min-w-0 flex-1" />
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
             aria-label="Cerrar panel"
-            className="hidden md:inline-flex"
             onClick={() => setPanelOpen(false)}
           >
             <PanelLeftClose className="size-4" />
           </Button>
         </div>
 
-        {guideShown && guided && (
+        {guideShown && guided && panelOpen && (
           <TripGuide
             key={guided.plan.id}
             guided={guided}
-            times={tripTimes}
             vehicle={guideVehicle}
-            compact={peeking}
+            compact={false}
             onStop={() => setGuided(null)}
             onExpand={() => setPanelOpen(true)}
           />
@@ -667,11 +686,15 @@ export function TransitShell() {
                 if (target) setPanelOpen(false);
               }}
               onSelect={handleTripSelect}
-              onTimes={setTripTimes}
+              onTimes={(times) => {
+                if (guidedRef.current) return;
+                setTripTimes(times);
+              }}
               vehicles={liveBuses}
-              onStart={(plan, to) => {
-                setGuided({ plan, destination: to });
+              onStart={(plan, to, times) => {
+                setGuided({ plan, destination: to, times });
                 setTrip(plan);
+                setTripTimes(times);
                 setPickTarget(null);
                 setPanelOpen(false);
               }}

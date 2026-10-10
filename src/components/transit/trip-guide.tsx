@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Navigation, Square } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { formatClock } from "@/components/transit/trip-planner";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
 import {
+  advanceCommittedTrain,
   advanceGuide,
   describeGuide,
   guideSteps,
@@ -18,7 +19,7 @@ import {
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
-export type GuidedTrip = { plan: TripPlan; destination: TripPlace };
+export type GuidedTrip = { plan: TripPlan; destination: TripPlace; times: PlanTimes | null };
 
 const TONE: Record<Guidance["tone"], string> = {
   info: "text-foreground",
@@ -27,10 +28,11 @@ const TONE: Record<Guidance["tone"], string> = {
   alert: "text-rose-700 dark:text-rose-400",
 };
 
-function useGuide({ plan, destination }: GuidedTrip, vehicle: LiveBus | null) {
+function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | null) {
   const [progress, setProgress] = useState<GuideState>(() => initialGuideState(plan));
   const [fix, setFix] = useState<GuideFix | null>(null);
   const [denied, setDenied] = useState(false);
+  const now = useNow(5_000);
   const progressRef = useRef(progress);
   progressRef.current = progress;
 
@@ -59,6 +61,15 @@ function useGuide({ plan, destination }: GuidedTrip, vehicle: LiveBus | null) {
   }, [destination, plan]);
 
   useEffect(() => {
+    setProgress((current) => {
+      const moved = advanceCommittedTrain(current, plan, times, now);
+      if (moved === current) return current;
+      progressRef.current = moved;
+      return moved;
+    });
+  }, [now, plan, times]);
+
+  useEffect(() => {
     if (!vehicle) return;
     const fromVehicle: GuideFix = { lat: vehicle.lat, lng: vehicle.lng, accuracy: 20 };
     setProgress((current) => {
@@ -71,27 +82,24 @@ function useGuide({ plan, destination }: GuidedTrip, vehicle: LiveBus | null) {
     });
   }, [destination, plan, vehicle]);
 
-  return { progress, fix, denied };
+  return { progress, fix, denied, now };
 }
 
 export function TripGuide({
   guided,
-  times,
   vehicle,
   compact,
   onStop,
   onExpand,
 }: {
   guided: GuidedTrip;
-  times: PlanTimes | null;
   vehicle: LiveBus | null;
   compact: boolean;
   onStop: () => void;
   onExpand: () => void;
 }) {
-  const { plan, destination } = guided;
-  const { progress, fix, denied } = useGuide(guided, vehicle);
-  const now = useNow(5_000);
+  const { plan, destination, times } = guided;
+  const { progress, fix, denied, now } = useGuide(guided, vehicle);
   const guidance = useMemo(
     () =>
       denied && !vehicle
@@ -113,57 +121,53 @@ export function TripGuide({
   );
   const arrival = times ? formatClock(times.destSeconds, times.computedAt) : null;
 
+  const detail = [guidance.detail, arrival && progress.phase !== "arrived" ? arrival : null]
+    .filter(Boolean)
+    .join(" · ");
+
   if (compact) {
     return (
-      <button
-        type="button"
-        onClick={onExpand}
-        aria-label="Ampliar panel"
-        className="flex min-h-0 w-full flex-1 touch-manipulation items-start gap-2 px-3 pt-1 pb-2 text-left"
-      >
-        <Navigation className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1">
-          <span className={cn("block truncate text-[13px] font-medium", TONE[guidance.tone])}>
-            {guidance.title}
+      <div className="flex h-12 items-center gap-1 pr-1.5 pl-4">
+        <button
+          type="button"
+          onClick={onExpand}
+          aria-label="Ampliar indicaciones"
+          className="min-w-0 flex-1 py-1 text-left"
+        >
+          <span className="block truncate text-[14px] font-medium leading-tight">{guidance.title}</span>
+          <span
+            className={cn(
+              "mt-0.5 block truncate text-[11px] leading-tight",
+              guidance.tone === "info" ? "text-muted-foreground" : TONE[guidance.tone]
+            )}
+          >
+            {detail}
           </span>
-          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-            {guidance.detail}
-          </span>
-          {arrival && progress.phase !== "arrived" && (
-            <span className="mt-0.5 block truncate text-[10px] text-muted-foreground/70">
-              Llegas {arrival}
-            </span>
-          )}
-        </span>
-      </button>
+        </button>
+        <button
+          type="button"
+          onClick={onStop}
+          aria-label="Terminar viaje"
+          className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
     );
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
-      <div className="flex items-center justify-between gap-2 py-2">
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          <Navigation className="size-3.5" />
-          Viaje en curso
-        </span>
-        <button
-          type="button"
-          onClick={onStop}
-          className="inline-flex items-center gap-1 rounded-md border border-border/60 px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+      <div className="py-2">
+        <p className="text-[15px] font-medium leading-snug">{guidance.title}</p>
+        <p
+          className={cn(
+            "mt-1 text-[12px]",
+            guidance.tone === "info" ? "text-muted-foreground" : TONE[guidance.tone]
+          )}
         >
-          <Square className="size-3" />
-          Terminar
-        </button>
-      </div>
-
-      <div className="rounded-xl bg-muted/50 px-3 py-3">
-        <p className={cn("text-[15px] font-semibold leading-snug", TONE[guidance.tone])}>
-          {guidance.title}
+          {detail}
         </p>
-        <p className="mt-1 text-[12px] text-muted-foreground">{guidance.detail}</p>
-        {arrival && progress.phase !== "arrived" && (
-          <p className="mt-1.5 text-[11px] text-muted-foreground/80">Llegas a las {arrival}</p>
-        )}
       </div>
 
       <ol className="mt-3 space-y-1.5">
@@ -195,6 +199,14 @@ export function TripGuide({
           </li>
         ))}
       </ol>
+
+      <button
+        type="button"
+        onClick={onStop}
+        className="mt-auto w-full py-3 text-center text-[13px] text-muted-foreground transition-colors hover:text-foreground"
+      >
+        Terminar viaje
+      </button>
     </div>
   );
 }

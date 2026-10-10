@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Map as MapboxMap } from "mapbox-gl";
-import { Bus, LocateFixed, Satellite, X } from "lucide-react";
+import { Bus, LocateFixed, Satellite } from "lucide-react";
 import { WeatherChip } from "@/components/transit/weather-chip";
 import { LiveBusLayer } from "@/components/transit/map/bus-layer";
 import { MapCanvas } from "@/components/transit/map/map-canvas";
@@ -59,7 +59,6 @@ type RouteMapViewProps = {
   onPlanFromVehicle?: (place: TripPlace) => void;
   onCancelPick?: () => void;
   onHoldPlace?: (place: TripPlace, here?: { lat: number; lng: number } | null) => void;
-  holdHint?: boolean;
   cameraToken?: string;
   freezeView?: boolean;
   focusPlate?: string | null;
@@ -87,7 +86,6 @@ export function RouteMapView({
   onPlanFromVehicle,
   onCancelPick,
   onHoldPlace,
-  holdHint = false,
   cameraToken = "city",
   freezeView = false,
   focusPlate = null,
@@ -385,16 +383,6 @@ export function RouteMapView({
     stopTracking();
   };
 
-  const mapStatus = fleetMode
-    ? mapBuses.length > 0
-      ? `${mapBuses.length} micros`
-      : "Todas las micros"
-    : focusPlate
-      ? focusPlate
-      : line && variant
-        ? `${line.code} · ${variant.id.endsWith("-R") ? "Vuelta" : "Ida"}`
-        : null;
-
   return (
     <div
       className="relative h-full w-full overflow-hidden bg-[#f2f2ea] dark:bg-[#0e0e0e]"
@@ -529,30 +517,8 @@ export function RouteMapView({
           </div>
         </>
       )}
-      {(mapStatus || holdHint) && !selectedStop && !pickTarget && (
-        <div className="absolute top-[calc(0.75rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-[500] flex max-w-[calc(100%-1.5rem)] items-center gap-1 rounded-full border border-border/40 bg-background/70 py-1 pr-1 pl-3 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl">
-          <span className="pointer-events-none min-w-0">
-            {mapStatus && <span className="text-foreground">{mapStatus}</span>}
-            {holdHint && (
-              <span className={cn(mapStatus && "mt-0.5 block", "text-foreground")}>
-                Mantén pulsado para ir a este punto
-              </span>
-            )}
-          </span>
-          {onClearLine && (line || focusPlate) && !fleetMode && (
-            <button
-              type="button"
-              onClick={onClearLine}
-              aria-label="Cerrar recorrido"
-              className="rounded-full p-1.5 text-muted-foreground/60 transition-colors hover:text-muted-foreground md:p-0.5"
-            >
-              <X className="size-3" />
-            </button>
-          )}
-        </div>
-      )}
       {!selectedStop && !pickTarget && (
-        <WeatherChip className="pointer-events-none absolute top-[calc(3rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-[500] flex flex-col items-end" />
+        <WeatherChip className="pointer-events-none absolute top-[calc(0.75rem+env(safe-area-inset-top))] right-[max(0.75rem,env(safe-area-inset-right))] z-[500] flex flex-col items-end" />
       )}
       {selectedStop && (
         <StopPanel

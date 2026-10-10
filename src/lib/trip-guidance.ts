@@ -74,6 +74,25 @@ export function advanceGuide(
   return current;
 }
 
+/**
+ * The train chosen when the trip started stays the one to catch. Standing at the
+ * station does not move the phone onto the tracks, so once that departure time
+ * arrives the guide boards it instead of looking up a later train.
+ */
+export function advanceCommittedTrain(
+  state: GuideState,
+  plan: TripPlan,
+  times: PlanTimes | null,
+  now: number
+): GuideState {
+  if (state.phase !== "waiting" || state.legIndex !== 0) return state;
+  const leg = plan.legs[0];
+  if (!leg || leg.mode !== "train" || times?.waitSeconds == null) return state;
+  const left = times.waitSeconds - (now - times.computedAt) / 1000;
+  if (left > 0) return state;
+  return { ...state, phase: "riding" };
+}
+
 function rideProgress(leg: TripLeg, fix: GuideFix) {
   const path = legPath(leg);
   if (!path) return false;
@@ -153,7 +172,7 @@ export function describeGuide(
       const left = times.waitSeconds! - (now - times.computedAt) / 1000;
       const slack = left - walkSeconds(meters) - (train ? TRAIN_BOARD_BUFFER_S : 0);
       if (slack < -30) {
-        detail += ` · no alcanzas, toma ${train ? "el siguiente" : "la siguiente"}`;
+        detail += train ? " · no alcanzas este tren" : " · no alcanzas esta micro";
         tone = "alert";
       } else if (slack < 20) {
         detail += " · apura el paso";

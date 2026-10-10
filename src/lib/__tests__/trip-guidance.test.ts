@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
 import { planTrips, type TripLeg, type TripPlace, type TripPlan } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
-import { describeGuide, guideSteps, ridingProgress, advanceGuide, initialGuideState } from "@/lib/trip-guidance";
+import { describeGuide, guideSteps, ridingProgress, advanceGuide, advanceCommittedTrain, initialGuideState } from "@/lib/trip-guidance";
 
 const at = (meters: number) => ({ lat: -36.8 + meters / 110_540, lng: -73 });
 
@@ -79,6 +79,36 @@ function busAt(stop: { lat: number; lng: number }, plate: string): LiveBus {
     seenAt: new Date(now).toISOString(),
   };
 }
+
+describe("committed Biotren", () => {
+  const trainPlan = {
+    ...plan,
+    legs: [{ ...plan.legs[0], mode: "train" as const, code: "L1", boardName: "Concepción" }],
+  };
+  const waiting = { planId: "p", legIndex: 0, phase: "waiting" as const };
+  const times = { plate: "L1-I-10:12", waitSeconds: 480, leaveInSeconds: 200, destSeconds: 900, reporting: true, computedAt: now };
+
+  it("keeps the departure chosen at the start while the traveller waits at the station", () => {
+    const guidance = describeGuide(waiting, trainPlan, destination, fix(300), times, now);
+    expect(guidance.title).toMatch(/Espera L1/);
+    expect(guidance.detail).toMatch(/Sale en 8 min/);
+    expect(guidance.detail).not.toMatch(/siguiente/);
+    expect(advanceCommittedTrain(waiting, trainPlan, times, now).phase).toBe("waiting");
+  });
+
+  it("boards that same train when its departure time arrives, without looking for a later one", () => {
+    const departed = now + 480_000;
+    expect(advanceCommittedTrain(waiting, trainPlan, times, departed).phase).toBe("riding");
+    expect(advanceCommittedTrain({ ...waiting, phase: "toBoard" }, trainPlan, times, departed).phase).toBe("toBoard");
+  });
+
+  it("says this train was missed instead of offering another", () => {
+    const missed = { ...times, waitSeconds: 0 };
+    const guidance = describeGuide(initialGuideState(trainPlan), trainPlan, destination, fix(0), missed, now);
+    expect(guidance.detail).toMatch(/no alcanzas este tren/);
+    expect(guidance.detail).not.toMatch(/siguiente/);
+  });
+});
 
 describe("live guide stops", () => {
   const destIndex = Math.min(stops.length - 1, 14);

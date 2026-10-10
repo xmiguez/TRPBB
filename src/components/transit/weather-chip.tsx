@@ -10,7 +10,6 @@ import {
   Moon,
   Snowflake,
   Sun,
-  Wind,
 } from "lucide-react";
 import type { Weather } from "@/lib/weather";
 
@@ -52,7 +51,6 @@ export function WeatherChip({ className }: { className?: string }) {
 
   if (!weather) return null;
   const Icon = ICONS[weather.icon];
-  const rain = weather.rainChanceNext3h >= 30;
 
   return (
     <div className={className}>
@@ -61,23 +59,13 @@ export function WeatherChip({ className }: { className?: string }) {
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
         aria-label={open ? "Ocultar detalle del clima" : "Ver detalle del clima"}
-        className="pointer-events-auto flex touch-manipulation items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl md:gap-1.5 md:px-3 md:py-1 md:pointer-events-none"
+        className="pointer-events-auto flex touch-manipulation items-center gap-1 rounded-full border border-border/40 bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm backdrop-blur-xl"
       >
-        <Icon className="size-3.5 shrink-0 md:size-4" />
+        <Icon className="size-3.5 shrink-0" />
         <span className="text-foreground">{weather.temperature}°</span>
-        <span className="hidden md:inline">{weather.label}</span>
-        <span className="hidden items-center gap-0.5 md:flex">
-          <Wind className="size-3" />
-          {weather.windKmh}
-        </span>
-        {rain && (
-          <span className="hidden text-sky-600 md:inline dark:text-sky-400">
-            Lluvia {weather.rainChanceNext3h}%
-          </span>
-        )}
       </button>
       {open && (
-        <dl className="pointer-events-auto mt-1.5 grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 rounded-xl border border-border/40 bg-background/90 px-2.5 py-1.5 text-[10px] shadow-sm backdrop-blur-xl md:hidden">
+        <dl className="pointer-events-auto mt-1.5 grid grid-cols-[auto_auto] gap-x-3 gap-y-0.5 rounded-xl border border-border/40 bg-background/90 px-2.5 py-1.5 text-[10px] shadow-sm backdrop-blur-xl">
           <dt className="text-muted-foreground">Ahora</dt>
           <dd className="text-right text-foreground">{weather.label}</dd>
           <dt className="text-muted-foreground">Sensación</dt>

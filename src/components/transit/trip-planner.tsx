@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpDown, ChevronRight, Flag, Loader2, LocateFixed, MousePointer2, Navigation, Share2 } from "lucide-react";
+import { ChevronRight, Flag, Loader2, LocateFixed, MapPin, MousePointer2, Navigation, Share2, X } from "lucide-react";
 import { placeFromGps } from "@/components/transit/map/helpers";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,7 @@ import {
   type SavedSlot,
 } from "@/lib/saved";
 import { acquireFix } from "@/lib/geolocation";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { track } from "@/lib/track";
 import { loadSpeedProfiles, useSpeedProfiles } from "@/lib/use-speed-profiles";
 import { describeStatus, serviceStatusOf, type ServiceStatus } from "@/lib/service-hours";
@@ -48,7 +49,7 @@ type TripPlannerProps = {
   onSelect: (plan: TripPlan | null, focusMap?: boolean) => void;
   /** Live times of the selected plan, so a collapsed panel can keep showing them. */
   onTimes?: (times: PlanTimes | null) => void;
-  onStart?: (plan: TripPlan, destination: TripPlace) => void;
+  onStart?: (plan: TripPlan, destination: TripPlace, times: PlanTimes | null) => void;
   vehicles?: LiveBus[];
 };
 
@@ -68,6 +69,8 @@ export function TripPlanner({
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [editingPlaces, setEditingPlaces] = useState(false);
+  const wide = useMediaQuery("(min-width: 768px)");
 
   const plans = useMemo(
     () => (origin && destination ? planTrips(origin, destination) : []),
@@ -166,57 +169,88 @@ export function TripPlanner({
       .finally(() => setLocating(false));
   };
 
+  const showPlaceFields = editingPlaces || !destination || pickTarget != null;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-2 border-b border-border/40 px-3 py-2">
-        <PlaceField
-          letter="A"
-          color="#0f766e"
-          label="Desde"
-          placeholder="Ej. Las Heras 1750"
-          selected={origin}
-          picking={pickTarget === "origin"}
-          onPick={() => onPickTarget(pickTarget === "origin" ? null : "origin")}
-          onSelect={onOrigin}
-        />
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={useMyLocation}
-            disabled={locating}
-            className="inline-flex items-center gap-1.5 py-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60 md:py-0"
-          >
-            <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
-            Mi ubicación
-          </button>
-          <div className="flex items-center gap-3">
-            {origin && destination && (
+      <div className="shrink-0 px-3 py-1">
+        {showPlaceFields ? (
+          <div className="space-y-2">
+            <PlaceField
+              letter="A"
+              color="#0f766e"
+              label="Desde"
+              placeholder="Ej. Las Heras 1750"
+              selected={origin}
+              picking={pickTarget === "origin"}
+              onPick={() => onPickTarget(pickTarget === "origin" ? null : "origin")}
+              onSelect={onOrigin}
+            />
+            <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
-                onClick={() => void shareTrip()}
-                className="inline-flex items-center gap-1 py-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground md:py-0"
+                onClick={useMyLocation}
+                disabled={locating}
+                className="inline-flex items-center gap-1.5 py-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60 md:py-0"
               >
-                <Share2 className="size-3" />
-                {shareNotice ?? "Compartir"}
+                <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
+                Mi ubicación
               </button>
+              {destination && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPlaces(false);
+                    onPickTarget(null);
+                  }}
+                  className="py-1.5 text-[11px] text-muted-foreground hover:text-foreground md:py-0"
+                >
+                  Listo
+                </button>
+              )}
+            </div>
+            {locationError && (
+              <p className="text-[11px] text-muted-foreground">{locationError}</p>
             )}
-            {(origin || destination) && (
-              <button
-                type="button"
-                onClick={() => {
-                  const from = origin;
-                  const to = destination;
-                  onOrigin(to);
-                  onDestination(from);
-                  onPickTarget(null);
-                }}
-                className="inline-flex items-center gap-1 py-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground md:py-0"
-              >
-                <ArrowUpDown className="size-3" />
-                Invertir
-              </button>
-            )}
-            {(origin || destination) && (
+            <PlaceField
+              letter="B"
+              color="#9f1239"
+              label="Hasta"
+              placeholder="Ej. Collao 1234"
+              selected={destination}
+              picking={pickTarget === "destination"}
+              onPick={() => onPickTarget(pickTarget === "destination" ? null : "destination")}
+              onSelect={(place) => {
+                onDestination(place);
+                if (place) setEditingPlaces(false);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setEditingPlaces(true)}
+              className="min-w-0 flex-1 py-0.5 text-left"
+            >
+              <span className="block truncate text-[13px] font-medium leading-tight">
+                {destination.label}
+              </span>
+              <span className="hidden truncate text-[11px] text-muted-foreground md:mt-0.5 md:block">
+                Desde {origin?.label ?? "tu ubicación"}
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center">
+              {origin && (
+                <button
+                  type="button"
+                  onClick={() => void shareTrip()}
+                  aria-label="Compartir"
+                  className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                >
+                  <Share2 className="size-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -224,45 +258,37 @@ export function TripPlanner({
                   onDestination(null);
                   onPickTarget(null);
                   onSelect(null);
+                  setEditingPlaces(false);
                 }}
-                className="py-1.5 text-[11px] text-muted-foreground/70 transition-colors hover:text-muted-foreground md:py-0"
+                aria-label="Limpiar"
+                className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
               >
-                Limpiar
+                <X className="size-3.5" />
               </button>
-            )}
+            </div>
           </div>
-        </div>
-        {locationError && (
-          <p className="text-[11px] text-muted-foreground">{locationError}</p>
         )}
-        <PlaceField
-          letter="B"
-          color="#9f1239"
-          label="Hasta"
-          placeholder="Ej. Collao 1234"
-          selected={destination}
-          picking={pickTarget === "destination"}
-          onPick={() => onPickTarget(pickTarget === "destination" ? null : "destination")}
-          onSelect={onDestination}
-        />
+        {shareNotice && (
+          <p className="pt-1 text-[11px] text-muted-foreground">{shareNotice}</p>
+        )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {!origin || !destination ? (
-          <p className="px-2 py-8 text-center text-[13px] text-muted-foreground">
+          <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">
             Origen y destino para ver cómo llegar.
           </p>
         ) : plans.length === 0 ? (
-          <p className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">
+          <p className="px-4 py-6 text-center text-sm leading-relaxed text-muted-foreground">
             No hay una línea directa ni un transbordo a menos de 1,5 km a pie de
             esos puntos.
           </p>
         ) : !showAll && !arrivals.ready ? (
-          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">
+          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
             Buscando micros en servicio…
           </p>
         ) : ranked.length === 0 ? (
-          <div className="px-2 py-6 text-center text-sm leading-relaxed text-muted-foreground">
+          <div className="px-4 py-6 text-center text-sm leading-relaxed text-muted-foreground">
             <p>
               Ninguna línea de este viaje tiene micros que alcances a tomar ahora, o están
               fuera de horario.
@@ -279,38 +305,32 @@ export function TripPlanner({
             </button>
           </div>
         ) : (
-          <ul className="flex flex-col gap-1">
-            {ranked.map((plan) => (
-              <li key={plan.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    followNearest.current = false;
-                    onSelect(plan, true);
-                  }}
-                  className={cn(
-                    "w-full rounded-lg px-2.5 py-2.5 text-left transition-colors",
-                    selectedId === plan.id
-                      ? "bg-muted/70"
-                      : "hover:bg-muted/40"
-                  )}
-                >
-                  <PlanSummary
-                    plan={plan}
-                    arrival={timings[plan.id]}
-                    bus={
-                      plan.boarded
-                        ? (vehicles.find((item) => item.plate === plan.boarded?.plate) ?? null)
-                        : null
-                    }
-                  />
-                </button>
-              </li>
-            ))}
-          </ul>
+          wide ? (
+            <PlanList
+              plans={ranked}
+              selectedId={selectedId}
+              timings={timings}
+              vehicles={vehicles}
+              onSelect={(plan, focusMap) => {
+                followNearest.current = false;
+                onSelect(plan, focusMap);
+              }}
+            />
+          ) : (
+            <PlanCarousel
+              plans={ranked}
+              selectedId={selectedId}
+              timings={timings}
+              vehicles={vehicles}
+              onSelect={(plan, focusMap) => {
+                followNearest.current = false;
+                onSelect(plan, focusMap);
+              }}
+            />
+          )
         )}
         {origin && destination && !showAll && arrivals.ready && hiddenCount > 0 && ranked.length > 0 && (
-          <p className="px-2 pt-2 text-center text-[11px] text-muted-foreground/70">
+          <p className="hidden px-4 pb-1 text-center text-[11px] text-muted-foreground/70 md:block">
             {hiddenCount === 1
               ? "1 opción oculta: sin micros que alcances, o fuera de horario"
               : `${hiddenCount} opciones ocultas: sin micros que alcances, o fuera de horario`}
@@ -318,16 +338,16 @@ export function TripPlanner({
         )}
       </div>
       {onStart && destination && ranked.some((plan) => plan.id === selectedId) && (
-        <div className="shrink-0 border-t border-border/40 px-3 py-2">
+        <div className="shrink-0 px-3 py-1">
           <button
             type="button"
             onClick={() => {
               const chosen = ranked.find((plan) => plan.id === selectedId);
               if (!chosen) return;
               track("trip_started");
-              onStart(chosen, destination);
+              onStart(chosen, destination, timings[chosen.id] ?? null);
             }}
-            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-foreground text-[13px] font-medium text-background transition-opacity hover:opacity-90"
+            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-foreground text-[13px] font-medium text-background transition-opacity hover:opacity-90"
           >
             <Navigation className="size-4" />
             Comenzar viaje
@@ -338,14 +358,149 @@ export function TripPlanner({
   );
 }
 
+function planBus(plan: TripPlan, vehicles: LiveBus[]) {
+  return plan.boarded
+    ? (vehicles.find((item) => item.plate === plan.boarded?.plate) ?? null)
+    : null;
+}
+
+function PlanList({
+  plans,
+  selectedId,
+  timings,
+  vehicles,
+  onSelect,
+}: {
+  plans: TripPlan[];
+  selectedId: string | null;
+  timings: Record<string, PlanTimes>;
+  vehicles: LiveBus[];
+  onSelect: (plan: TripPlan, focusMap?: boolean) => void;
+}) {
+  return (
+    <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+      {plans.map((plan) => {
+        const selected = selectedId === plan.id;
+        return (
+          <li key={plan.id}>
+            <button
+              type="button"
+              onClick={() => onSelect(plan, true)}
+              className={cn(
+                "w-full rounded-xl px-3 py-2.5 text-left transition-colors",
+                selected ? "bg-muted/50" : "hover:bg-muted/30"
+              )}
+            >
+              <PlanSummary
+                plan={plan}
+                arrival={timings[plan.id]}
+                expanded={selected}
+                bus={planBus(plan, vehicles)}
+              />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function PlanCarousel({
+  plans,
+  selectedId,
+  timings,
+  vehicles,
+  onSelect,
+}: {
+  plans: TripPlan[];
+  selectedId: string | null;
+  timings: Record<string, PlanTimes>;
+  vehicles: LiveBus[];
+  onSelect: (plan: TripPlan, focusMap?: boolean) => void;
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const plansRef = useLatest(plans);
+  const selectedRef = useLatest(selectedId);
+  const onSelectRef = useLatest(onSelect);
+  const skip = useRef(false);
+  const index = Math.max(0, plans.findIndex((plan) => plan.id === selectedId));
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el || !selectedId) return;
+    const card = el.children[index] as HTMLElement | undefined;
+    if (!card) return;
+    skip.current = true;
+    const left = card.offsetLeft - (el.clientWidth - card.offsetWidth) / 2;
+    el.scrollTo({ left: Math.max(0, left), behavior: "auto" });
+    const timer = window.setTimeout(() => {
+      skip.current = false;
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [index, selectedId]);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    let timer = 0;
+    const onScroll = () => {
+      if (skip.current) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const mid = el.scrollLeft + el.clientWidth / 2;
+        let best = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < el.children.length; i += 1) {
+          const card = el.children[i] as HTMLElement;
+          const dist = Math.abs(card.offsetLeft + card.offsetWidth / 2 - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = i;
+          }
+        }
+        const plan = plansRef.current[best];
+        if (plan && plan.id !== selectedRef.current) onSelectRef.current(plan, true);
+      }, 60);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      window.clearTimeout(timer);
+    };
+  }, [onSelectRef, plansRef, selectedRef]);
+
+  return (
+    <div
+      ref={scrollerRef}
+      className="flex min-h-0 flex-1 snap-x snap-mandatory gap-2 overflow-x-auto overflow-y-hidden px-3 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
+      {plans.map((plan) => (
+        <article
+          key={plan.id}
+          className="flex w-[min(100%,calc(100%-1.5rem))] shrink-0 snap-center flex-col justify-center rounded-xl bg-muted/40 px-3 py-2.5"
+        >
+          <PlanSummary
+            plan={plan}
+            arrival={timings[plan.id]}
+            expanded
+            bus={planBus(plan, vehicles)}
+          />
+        </article>
+      ))}
+    </div>
+  );
+}
+
 function PlanSummary({
   plan,
   arrival,
   bus = null,
+  expanded = false,
 }: {
   plan: TripPlan;
   arrival?: PlanTimes;
   bus?: LiveBus | null;
+  expanded?: boolean;
 }) {
   const [first, second] = plan.legs;
   const alight = second ?? first;
@@ -355,27 +510,32 @@ function PlanSummary({
     ? liveRideProgress(plan, bus, now, rideProfiles[first.serviceId])
     : null;
   const notice = planNotice(plan, arrival);
-  const stops = live
-    ? live.atAlight
-      ? "bajas en la próxima"
-      : `${live.stopCount} paradas`
-    : `${plan.legs.reduce((total, leg) => total + leg.stopCount, 0)} paradas`;
+  const walkMin = plan.walkMeters >= 25 ? `${Math.max(1, Math.round(walkSeconds(plan.walkMeters) / 60))} min` : null;
   const details = [
-    arrival ? `llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
-    arrival?.waitSeconds != null && !plan.boarded ? `próxima en ${formatWait(arrival.waitSeconds)}` : null,
-    stops,
-    plan.walkMeters > 0 ? `${plan.walkMeters} m a pie` : null,
-  ].filter(Boolean);
+    arrival ? formatClock(arrival.destSeconds, arrival.computedAt) : null,
+    live?.atAlight ? "bajas ya" : null,
+    walkMin,
+  ];
+  const company = (leg: typeof first) =>
+    leg.mode === "train" ? "Biotren" : operatorForLine(leg.code);
 
   return (
     <span className="block">
       <span className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-1.5">
           <LineBadge code={first.code} color={first.color} />
+          <span className="truncate text-[11px] text-muted-foreground">
+            {company(first)}
+          </span>
           {second && (
             <>
-              <ChevronRight className="size-3 text-muted-foreground/60" />
+              <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
               <LineBadge code={second.code} color={second.color} />
+              {company(second) !== company(first) && (
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {company(second)}
+                </span>
+              )}
             </>
           )}
         </span>
@@ -385,44 +545,42 @@ function PlanSummary({
           </span>
         )}
       </span>
-      <span className="mt-1 block truncate text-[11px] text-muted-foreground">
-        {details.join(" · ")}
+      <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+        {details.filter(Boolean).join(" · ")}
       </span>
-      <span className="mt-2 block">
-        {!(plan.boarded && live?.atAlight) && (
+      {expanded && (
+        <span className="mt-1.5 block">
+          {!(plan.boarded && live?.atAlight) && (
+            <PlanStep
+              color={first.color}
+              label={plan.boarded ? "Sigue" : "Sube"}
+              name={live?.nextName ?? first.boardName}
+              walk={plan.boarded ? 0 : plan.boardWalk}
+              first
+            />
+          )}
+          {second && (
+            <PlanStep
+              color="#b45309"
+              label="Cambio"
+              name={
+                first.alightName === second.boardName
+                  ? first.alightName
+                  : `${first.alightName} → ${second.boardName}`
+              }
+              walk={plan.transferWalk}
+            />
+          )}
           <PlanStep
-            color={first.color}
-            label={plan.boarded ? "Sigue" : "Sube"}
-            name={live?.nextName ?? first.boardName}
-            walk={plan.boarded ? 0 : plan.boardWalk}
-            first
+            color={alight.color}
+            label="Baja"
+            name={alight.alightName}
+            walk={plan.alightWalk}
+            first={Boolean(plan.boarded && live?.atAlight)}
+            last
           />
-        )}
-        {second && (
-          <PlanStep
-            color="#b45309"
-            label="Cambio"
-            name={
-              first.alightName === second.boardName
-                ? first.alightName
-                : `${first.alightName} → ${second.boardName}`.replace(" → ", "\n→ ")
-            }
-            walk={plan.transferWalk}
-          />
-        )}
-        <PlanStep
-          color={alight.color}
-          label="Baja"
-          name={alight.alightName}
-          walk={plan.alightWalk}
-          first={Boolean(plan.boarded && live?.atAlight)}
-          last
-        />
-      </span>
-      <span className="mt-1.5 block truncate text-[10px] text-muted-foreground/60">
-        {operatorForLine(first.code)}
-        {second ? ` · ${operatorForLine(second.code)}` : ""} · hacia {alight.headsign}
-      </span>
+        </span>
+      )}
     </span>
   );
 }
@@ -540,14 +698,12 @@ function PlanStep({
           style={{ backgroundColor: color }}
         />
       </span>
-      <span className={cn("flex min-w-0 flex-1 items-start gap-2 text-[12px] leading-snug", !last && "pb-1.5")}>
-        <span className="min-w-0 flex-1 break-words">
-          <span className="whitespace-pre-line text-foreground/90">{name}</span>
-          <span className="ml-1.5 whitespace-nowrap text-[10px] text-muted-foreground">{label}</span>
-        </span>
+      <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-[12px] leading-snug", !last && "pb-1.5")}>
+        <span className="w-12 shrink-0 text-[10px] text-muted-foreground">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-foreground/90">{name}</span>
         {walk >= 25 && (
-          <span className="shrink-0 whitespace-nowrap pt-px text-[10px] text-muted-foreground/70">
-            {Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie
+          <span className="shrink-0 text-[10px] text-muted-foreground/70">
+            {Math.max(1, Math.round(walkSeconds(walk) / 60))} min
           </span>
         )}
       </span>
@@ -698,6 +854,39 @@ function useApproachingBuses(plans: TripPlan[]) {
   return { byPlan, ready };
 }
 
+/** Asks for a destination from the lines view. The origin is filled from GPS by the caller. */
+export function DestinationAsk({
+  picking,
+  suggestionsAbove = false,
+  onPick,
+  onSelect,
+  onFocus,
+}: {
+  picking: boolean;
+  suggestionsAbove?: boolean;
+  onPick: () => void;
+  onSelect: (place: TripPlace) => void;
+  onFocus?: () => void;
+}) {
+  return (
+    <PlaceField
+      appearance="ask"
+      letter="B"
+      color="#9f1239"
+      label="¿Dónde quieres ir?"
+      placeholder="¿Dónde quieres ir?"
+      selected={null}
+      picking={picking}
+      suggestionsAbove={suggestionsAbove}
+      onPick={onPick}
+      onSelect={(place) => {
+        if (place) onSelect(place);
+      }}
+      onFocus={onFocus}
+    />
+  );
+}
+
 function PlaceField({
   letter,
   color,
@@ -707,6 +896,9 @@ function PlaceField({
   picking,
   onPick,
   onSelect,
+  appearance = "field",
+  onFocus,
+  suggestionsAbove = false,
 }: {
   letter: "A" | "B";
   color: string;
@@ -716,6 +908,11 @@ function PlaceField({
   picking: boolean;
   onPick: () => void;
   onSelect: (place: TripPlace | null) => void;
+  /** Invitation to choose a destination, without the origin and destination form. */
+  appearance?: "field" | "ask";
+  onFocus?: () => void;
+  /** Draw the suggestion list above the field, for a bar that sits near the bottom. */
+  suggestionsAbove?: boolean;
 }) {
   const [query, setQuery] = useState(selected?.label ?? "");
   const [open, setOpen] = useState(false);
@@ -854,31 +1051,40 @@ function PlaceField({
     onSelect(geocoded);
   }, [awaitingAddress, geocoded, onSelect]);
 
+  const ask = appearance === "ask";
+
   return (
-    <div className="group space-y-1">
-      <div className="flex items-center gap-1.5 px-0.5 max-md:hidden">
-        <span
-          className="flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
-          style={{ backgroundColor: color }}
-        >
-          {letter}
-        </span>
-        <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
-      </div>
-      <div className="flex items-center gap-1.5">
-        <span
-          aria-hidden="true"
-          className="flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white md:hidden"
-          style={{ backgroundColor: color }}
-        >
-          {letter}
-        </span>
+    <div className={cn("group space-y-1", suggestionsAbove && "flex flex-col-reverse gap-1 space-y-0")}>
+      {!ask && (
+        <div className="flex items-center gap-1.5 px-0.5 max-md:hidden">
+          <span
+            className="flex size-4 shrink-0 items-center justify-center rounded-full text-[9px] font-bold text-white"
+            style={{ backgroundColor: color }}
+          >
+            {letter}
+          </span>
+          <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
+        </div>
+      )}
+      <div className={cn("flex items-center gap-1.5", ask && "h-12 gap-1 rounded-full bg-background pr-1.5 pl-4 shadow-md ring-1 ring-black/10 dark:ring-white/15")}>
+        {!ask && (
+          <span
+            aria-hidden="true"
+            className="flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white md:hidden"
+            style={{ backgroundColor: color }}
+          >
+            {letter}
+          </span>
+        )}
         <div className="relative min-w-0 flex-1">
           <Input
             value={query}
             placeholder={placeholder}
             aria-label={label}
-            className="h-10 border-border/50 bg-muted/40 px-3 pr-9 text-base shadow-none md:text-sm"
+            className={cn(
+              "h-10 border-border/50 bg-muted/40 px-3 pr-9 text-base shadow-none md:text-sm",
+              ask && "h-12 border-0 bg-transparent px-0 pr-2 text-base shadow-none placeholder:text-muted-foreground focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent md:text-[15px]"
+            )}
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
@@ -890,7 +1096,10 @@ function PlaceField({
               setOpen(true);
               if (selected) onSelect(null);
             }}
-            onFocus={() => setOpen(true)}
+            onFocus={() => {
+              setOpen(true);
+              onFocus?.();
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || visible.length === 0) return;
               event.preventDefault();
@@ -909,20 +1118,22 @@ function PlaceField({
           type="button"
           onClick={onPick}
           aria-pressed={picking}
-          aria-label={`Marcar ${label.toLowerCase()} en el mapa`}
+          aria-label={ask ? "Elegir el destino en el mapa" : `Marcar ${label.toLowerCase()} en el mapa`}
           title="En el mapa"
           className={cn(
             "inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors max-md:w-10 max-md:justify-center max-md:px-0",
+            ask && "size-9 min-h-9 w-9 rounded-full border-0 bg-transparent px-0",
             picking
               ? "border-foreground bg-foreground text-background"
-              : "border-border/50 text-muted-foreground hover:text-foreground"
+              : "border-border/50 text-muted-foreground hover:text-foreground",
+            ask && picking && "bg-foreground"
           )}
         >
-          <MousePointer2 className="size-3.5" />
-          <span className="max-md:sr-only">Mapa</span>
+          {ask ? <MapPin className="size-4" /> : <MousePointer2 className="size-3.5" />}
+          <span className={ask ? "sr-only" : "max-md:sr-only"}>Mapa</span>
         </button>
       </div>
-      {selected && !showList && (
+      {selected && !showList && !ask && (
         <div className="flex gap-3 px-0.5 max-md:hidden max-md:group-focus-within:flex">
           {(Object.keys(SLOT_LABEL) as SavedSlot[]).map((slot) => {
             const isSaved = saved[slot]?.id === selected.id;
@@ -940,7 +1151,7 @@ function PlaceField({
           })}
         </div>
       )}
-      {selected?.kind === "address" && !showList && reportsAvailable() && (
+      {selected?.kind === "address" && !showList && !ask && reportsAvailable() && (
         reporting ? (
           <ReportForm
             kinds={["address_wrong"]}
@@ -962,7 +1173,10 @@ function PlaceField({
       {showList && (
         <ul
           className={cn(
-            "overflow-y-auto overscroll-contain rounded-lg border border-border/80 bg-background",
+            "overflow-y-auto overscroll-contain border bg-background",
+            ask
+              ? "mt-2 rounded-2xl border-border/40 bg-background shadow-lg"
+              : "rounded-lg border-border/80",
             typed ? "max-h-56 md:max-h-72" : "max-h-36"
           )}
         >
