@@ -20,8 +20,6 @@ import { liveRideProgress } from "@/lib/stop-eta";
 import type { LiveBus } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
 import {
-  recentPlacesStore,
-  rememberPlace,
   savedPlacesStore,
   setSavedPlace,
   SLOT_LABEL,
@@ -50,6 +48,7 @@ type TripPlannerProps = {
   /** Live times of the selected plan, so a collapsed panel can keep showing them. */
   onTimes?: (times: PlanTimes | null) => void;
   onStart?: (plan: TripPlan, destination: TripPlace, times: PlanTimes | null) => void;
+  onClose?: () => void;
   vehicles?: LiveBus[];
 };
 
@@ -64,6 +63,7 @@ export function TripPlanner({
   onSelect,
   onTimes,
   onStart,
+  onClose,
   vehicles = [],
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
@@ -254,13 +254,17 @@ export function TripPlanner({
               <button
                 type="button"
                 onClick={() => {
+                  setEditingPlaces(false);
+                  if (onClose) {
+                    onClose();
+                    return;
+                  }
                   onOrigin(null);
                   onDestination(null);
                   onPickTarget(null);
                   onSelect(null);
-                  setEditingPlaces(false);
                 }}
-                aria-label="Limpiar"
+                aria-label="Cerrar búsqueda"
                 className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3.5" />
@@ -472,19 +476,21 @@ function PlanCarousel({
   return (
     <div
       ref={scrollerRef}
-      className="flex min-h-0 flex-1 snap-x snap-mandatory gap-2 overflow-x-auto overflow-y-hidden px-3 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-h-0 w-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {plans.map((plan) => (
         <article
           key={plan.id}
-          className="flex w-[min(100%,calc(100%-1.5rem))] shrink-0 snap-center flex-col justify-center rounded-xl bg-muted/40 px-3 py-2.5"
+          className="flex min-w-full shrink-0 basis-full snap-start flex-col justify-center px-3 py-1"
         >
-          <PlanSummary
-            plan={plan}
-            arrival={timings[plan.id]}
-            expanded
-            bus={planBus(plan, vehicles)}
-          />
+          <div className="rounded-xl bg-muted/40 px-3 py-2.5">
+            <PlanSummary
+              plan={plan}
+              arrival={timings[plan.id]}
+              expanded
+              bus={planBus(plan, vehicles)}
+            />
+          </div>
         </article>
       ))}
     </div>
@@ -919,7 +925,6 @@ function PlaceField({
   const [fetchedAddresses, setAddresses] = useState<TripPlace[]>(NO_PLACES);
   const [loading, setLoading] = useState(false);
   const saved = savedPlacesStore.use();
-  const recents = recentPlacesStore.use();
   const [awaitingAddress, setAwaitingAddress] = useState(false);
   const [lastSelected, setLastSelected] = useState(selected);
   const [reporting, setReporting] = useState(false);
@@ -1019,10 +1024,6 @@ function PlaceField({
     const place = saved[slot];
     if (place) quickPlaces.push({ ...place, hint: SLOT_LABEL[slot] });
   }
-  for (const place of recents) {
-    if (quickPlaces.some((item) => item.id === place.id)) continue;
-    quickPlaces.push({ ...place, hint: "Reciente" });
-  }
   const visible = typed ? suggestions.slice(0, 10) : quickPlaces;
   const showList = open && (typed || quickPlaces.length > 0);
 
@@ -1031,7 +1032,6 @@ function PlaceField({
       if (geocoded) {
         setQuery(geocoded.label);
         setOpen(false);
-        rememberPlace(geocoded);
         onSelect(geocoded);
         return;
       }
@@ -1041,13 +1041,11 @@ function PlaceField({
     setAwaitingAddress(false);
     setQuery(place.label);
     setOpen(false);
-    rememberPlace(place);
     onSelect(place);
   };
 
   useEffect(() => {
     if (!awaitingAddress || !geocoded) return;
-    rememberPlace(geocoded);
     onSelect(geocoded);
   }, [awaitingAddress, geocoded, onSelect]);
 
@@ -1076,19 +1074,37 @@ function PlaceField({
             {letter}
           </span>
         )}
-        <div className="relative min-w-0 flex-1">
+        <form
+          className="relative min-w-0 flex-1"
+          autoComplete="off"
+          action=""
+          method="post"
+          role={ask ? "search" : undefined}
+          onSubmit={(event) => event.preventDefault()}
+        >
           <Input
+            type={ask ? "search" : "text"}
+            name={ask ? "trpbb-q" : undefined}
+            id={ask ? "trpbb-q" : undefined}
             value={query}
             placeholder={placeholder}
             aria-label={label}
+            role={ask ? "combobox" : undefined}
+            aria-autocomplete={ask ? "list" : undefined}
+            aria-expanded={ask ? showList : undefined}
             className={cn(
               "h-10 border-border/50 bg-muted/40 px-3 pr-9 text-base shadow-none md:text-sm",
-              ask && "h-12 border-0 bg-transparent px-0 pr-2 text-base shadow-none placeholder:text-muted-foreground focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent md:text-[15px]"
+              ask && "h-12 border-0 bg-transparent px-0 pr-2 text-base shadow-none placeholder:text-muted-foreground focus-visible:border-transparent focus-visible:ring-0 dark:bg-transparent md:text-[15px] [&::-webkit-search-cancel-button]:hidden"
             )}
-            autoComplete="off"
+            autoComplete={ask ? "nope" : "off"}
             autoCorrect="off"
+            autoCapitalize="none"
+            inputMode="search"
             spellCheck={false}
             enterKeyHint="search"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-form-type="other"
             onChange={(event) => {
               setQuery(event.target.value);
               setLoading(event.target.value.trim().length >= 3);
@@ -1113,7 +1129,7 @@ function PlaceField({
               className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
             />
           )}
-        </div>
+        </form>
         <button
           type="button"
           onClick={onPick}
@@ -1175,7 +1191,7 @@ function PlaceField({
           className={cn(
             "overflow-y-auto overscroll-contain border bg-background",
             ask
-              ? "mt-2 rounded-2xl border-border/40 bg-background shadow-lg"
+              ? "mt-2 w-full rounded-2xl border-border/40 bg-background shadow-lg"
               : "rounded-lg border-border/80",
             typed ? "max-h-56 md:max-h-72" : "max-h-36"
           )}

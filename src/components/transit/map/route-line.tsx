@@ -1,11 +1,27 @@
 "use client";
 
 import { memo, useEffect, useId } from "react";
-import type { GeoJSONSource } from "mapbox-gl";
+import type { ExpressionSpecification, GeoJSONSource } from "mapbox-gl";
 import { STOP_LAYER } from "@/components/transit/map/constants";
 import { lngLat, mapHasStyle, readableRouteColor } from "@/components/transit/map/helpers";
 import { useMap, useStyleRevision } from "@/components/transit/map/map-context";
 import type { Coordinates } from "@/lib/types";
+
+function lineWidth(walk: boolean, satellite: boolean): ExpressionSpecification {
+  return [
+    "interpolate",
+    ["linear"],
+    ["zoom"],
+    11,
+    walk ? 3.25 : satellite ? 4.25 : 4,
+    15.5,
+    walk ? 3.5 : 2.75,
+  ];
+}
+
+function haloWidth(satellite: boolean): ExpressionSpecification {
+  return ["interpolate", ["linear"], ["zoom"], 11, satellite ? 7.5 : 6.25, 15.5, satellite ? 6 : 5];
+}
 
 function lineData(positions: Coordinates[]) {
   return {
@@ -57,7 +73,7 @@ function RouteLine({
           layout: { "line-join": "round", "line-cap": "round" },
           paint: {
             "line-color": "#ffffff",
-            "line-width": 4.5,
+            "line-width": haloWidth(false),
             "line-opacity": 0.45,
           },
         },
@@ -73,7 +89,7 @@ function RouteLine({
           layout: { "line-join": "round", "line-cap": "round" },
           paint: {
             "line-color": "#1e293b",
-            "line-width": 2.5,
+            "line-width": lineWidth(false, false),
             "line-opacity": 0.82,
           },
         },
@@ -95,11 +111,11 @@ function RouteLine({
     source.setData(lineData(positions));
     if (!map.getLayer(haloId) || !map.getLayer(lineId)) return;
     map.setPaintProperty(haloId, "line-color", "#ffffff");
-    map.setPaintProperty(haloId, "line-width", satellite ? 6 : 4.5);
+    map.setPaintProperty(haloId, "line-width", haloWidth(satellite));
     map.setPaintProperty(haloId, "line-opacity", satellite ? 0.9 : dark ? 0.22 : 0.45);
     map.setPaintProperty(lineId, "line-color", stroke);
-    map.setPaintProperty(lineId, "line-width", walk ? 3.5 : 2.5);
-    map.setPaintProperty(lineId, "line-opacity", walk ? 0.95 : 0.82);
+    map.setPaintProperty(lineId, "line-width", lineWidth(walk, satellite));
+    map.setPaintProperty(lineId, "line-opacity", walk ? 0.95 : 0.9);
     map.setPaintProperty(lineId, "line-dasharray", walk ? [0.4, 2] : [1, 0]);
   }, [dark, haloId, lineId, map, positions, satellite, sourceId, stroke, styleRevision, walk]);
 

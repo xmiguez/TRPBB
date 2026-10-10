@@ -45,6 +45,7 @@ const WALK_COLOR = "#475569";
 const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
 const SHEET_PLAN_HEIGHT = "calc(13.75rem + env(safe-area-inset-bottom))";
 const SHEET_GUIDE_HEIGHT = "calc(6.25rem + env(safe-area-inset-bottom))";
+const SHEET_ASK_HEIGHT = "calc(4.75rem + env(safe-area-inset-bottom))";
 const SIDE_PANEL_WIDTH = "20.75rem";
 const SWIPE_PX = 24;
 
@@ -353,7 +354,7 @@ export function TransitShell() {
             })
           : null;
   const sheetVars = {
-    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : guideShown ? SHEET_GUIDE_HEIGHT : "0px",
+    "--sheet-h": !isMobile || keyboardInset > 0 ? "0px" : sheetOpen ? (mode === "plan" ? SHEET_PLAN_HEIGHT : SHEET_OPEN_HEIGHT) : guideShown ? SHEET_GUIDE_HEIGHT : pickTarget ? "0px" : SHEET_ASK_HEIGHT,
     "--sheet-w": !isMobile && panelOpen ? SIDE_PANEL_WIDTH : "0px",
   } as CSSProperties;
   const sheetKey = isMobile ? (sheetOpen ? `sheet-open-${mode}` : "sheet-peek") : panelOpen ? "side-open" : "side-closed";
@@ -553,8 +554,8 @@ export function TransitShell() {
         <div
           className={cn(
             "pointer-events-none absolute z-30 transition-[bottom] duration-200",
-            "right-[3.75rem] bottom-[calc(var(--sheet-h,0px)+0.75rem)] left-3",
-            "md:inset-x-0 md:top-4 md:bottom-auto md:flex md:justify-center md:pl-[var(--sheet-w,0px)]"
+            "inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] flex flex-col items-stretch",
+            "md:inset-x-0 md:top-4 md:bottom-auto md:items-center md:pl-[var(--sheet-w,0px)]"
           )}
           style={
             isMobile && keyboardInset > 0
@@ -691,6 +692,15 @@ export function TransitShell() {
                 setTripTimes(times);
               }}
               vehicles={liveBuses}
+              onClose={() => {
+                setOrigin(null);
+                setDestination(null);
+                setTrip(null);
+                setTripTimes(null);
+                setMode("lines");
+                setPickTarget(null);
+                setPanelOpen(false);
+              }}
               onStart={(plan, to, times) => {
                 setGuided({ plan, destination: to, times });
                 setTrip(plan);

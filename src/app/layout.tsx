@@ -2,7 +2,9 @@ import type { Metadata, Viewport } from "next";
 import { Geist } from "next/font/google";
 import { Analytics } from "@vercel/analytics/next";
 import { RegisterServiceWorker } from "@/components/register-service-worker";
+import { ThemeColor } from "@/components/theme-color";
 import { ThemeProvider } from "@/components/theme-provider";
+import { BROWSER_CHROME } from "@/lib/browser-chrome";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -21,7 +23,11 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0f172a",
+  colorScheme: "light dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: BROWSER_CHROME.light },
+    { media: "(prefers-color-scheme: dark)", color: BROWSER_CHROME.dark },
+  ],
   viewportFit: "cover",
   interactiveWidget: "resizes-visual",
 };
@@ -41,6 +47,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           disableTransitionOnChange
           storageKey="trpbb-theme"
         >
+          <ThemeColor />
           {children}
         </ThemeProvider>
         <RegisterServiceWorker />

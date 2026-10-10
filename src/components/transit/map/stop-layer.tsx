@@ -1,7 +1,12 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Popup, type GeoJSONSource, type MapLayerMouseEvent } from "mapbox-gl";
+import {
+  Popup,
+  type ExpressionSpecification,
+  type GeoJSONSource,
+  type MapLayerMouseEvent,
+} from "mapbox-gl";
 import { STOP_LAYER, STOP_SOURCE } from "@/components/transit/map/constants";
 import { useCoarsePointer } from "@/components/transit/map/hooks";
 import { useMap, useStyleRevision } from "@/components/transit/map/map-context";
@@ -13,7 +18,45 @@ import { useLatest } from "@/lib/use-latest";
 
 const CONTEXT_ZOOM = 14;
 const ROUTE_STOP_SCALE = 0.8;
-const TOUCH_SCALE = 1.4;
+/** Extra size only once the map is close enough that a stop is a tap target. */
+const TOUCH_SCALE = 1.35;
+
+/** Radius stored on each feature is the street-level size. Zoomed-out trips use a fraction of it. */
+function stopRadiusPaint(touch: number): ExpressionSpecification {
+  return [
+    "interpolate",
+    ["linear"],
+    ["zoom"],
+    10.5,
+    ["*", ["get", "radius"], 0.34],
+    12.5,
+    ["*", ["get", "radius"], 0.48],
+    14.5,
+    ["*", ["get", "radius"], touch > 1 ? 0.82 : 0.74],
+    16.2,
+    ["*", ["get", "radius"], touch],
+  ];
+}
+
+function stopStrokePaint(): ExpressionSpecification {
+  return [
+    "interpolate",
+    ["linear"],
+    ["zoom"],
+    10.5,
+    ["*", ["get", "weight"], 0.55],
+    14.5,
+    ["get", "weight"],
+  ];
+}
+
+/** Hide intermediate stops that would stack into a blob when the whole route is on screen. */
+function routeStopGap(zoom: number) {
+  if (zoom >= 15) return 0;
+  if (zoom >= 13.5) return 12;
+  if (zoom >= 12) return 18;
+  return 28;
+}
 
 /** Stations of lines outside the bus planner (train): shown on the map, not selectable. */
 function stationStops(variant: RouteVariant): MapStop[] {
@@ -86,9 +129,9 @@ export function StopLayer({
         type: "circle",
         source: STOP_SOURCE,
         paint: {
-          "circle-radius": ["get", "radius"],
+          "circle-radius": stopRadiusPaint(coarseRef.current ? TOUCH_SCALE : 1),
           "circle-color": ["get", "fill"],
-          "circle-stroke-width": ["get", "weight"],
+          "circle-stroke-width": stopStrokePaint(),
           "circle-stroke-color": ["get", "stroke"],
           "circle-opacity": ["get", "fillOpacity"],
           "circle-stroke-opacity": 1,
@@ -97,15 +140,13 @@ export function StopLayer({
     }
 
     const baseStyle = (kind: StopKind, chosen: boolean, id: string) => {
-      const zoom = map.getZoom();
-      const close = zoom >= 16;
       const trainTint = TRAIN_TINT.get(id);
       const tint = trainTint ?? colorRef.current;
       const onPhoto = satelliteRef.current;
       const night = darkRef.current && !onPhoto;
       if (trainTint && kind === "context" && !chosen) {
         return {
-          radius: close ? 5.5 : 4.5,
+          radius: 5.5,
           stroke: night ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
           weight: 1.25,
           fill: tint,
@@ -114,7 +155,7 @@ export function StopLayer({
       }
       if (chosen) {
         return {
-          radius: close ? 9 : 8,
+          radius: 9,
           stroke: night ? "#fafafa" : "#ffffff",
           weight: 1.5,
           fill: tint,
@@ -123,7 +164,7 @@ export function StopLayer({
       }
       if (kind === "endpoint") {
         return {
-          radius: close ? 8 : 7,
+          radius: 8,
           stroke: night ? "rgba(10,10,10,0.5)" : "rgba(255,255,255,0.9)",
           weight: 1.5,
           fill: tint,
@@ -132,16 +173,16 @@ export function StopLayer({
       }
       if (kind === "route") {
         return {
-          radius: close ? 6.5 : 5.5,
+          radius: 6,
           stroke: night ? "rgba(10,10,10,0.45)" : "rgba(255,255,255,0.88)",
-          weight: 1.25,
+          weight: 1.15,
           fill: tint,
           fillOpacity: 0.92,
         };
       }
       if (satelliteRef.current) {
         return {
-          radius: close ? 4.5 : 3.5,
+          radius: 4.5,
           weight: 1,
           stroke: "rgba(0,0,0,0.55)",
           fill: "#ffffff",
@@ -150,7 +191,7 @@ export function StopLayer({
       }
       const ink = darkRef.current ? "#d4d4d4" : "#525252";
       return {
-        radius: close ? 4.5 : 3.5,
+        radius: 4,
         weight: 0,
         stroke: ink,
         fill: ink,
@@ -161,8 +202,15 @@ export function StopLayer({
     const styleFor = (kind: StopKind, chosen: boolean, id: string) => {
       const style = baseStyle(kind, chosen, id);
       const onRoute = !chosen && kind !== "context";
-      const scale = (onRoute ? ROUTE_STOP_SCALE : 1) * (coarseRef.current ? TOUCH_SCALE : 1);
+      const scale = onRoute ? ROUTE_STOP_SCALE : 1;
       return { ...style, radius: style.radius * scale };
+    };
+
+    const applyPaint = () => {
+      if (!map.getLayer(STOP_LAYER)) return;
+      const touch = coarseRef.current ? TOUCH_SCALE : 1;
+      map.setPaintProperty(STOP_LAYER, "circle-radius", stopRadiusPaint(touch));
+      map.setPaintProperty(STOP_LAYER, "circle-stroke-width", stopStrokePaint());
     };
 
     const sync = () => {
@@ -182,12 +230,27 @@ export function StopLayer({
       const current = variantRef.current;
       const routeStops = current ? stopsForService(current.id) : [];
       if (current && routeStops.length === 0) routeStops.push(...stationStops(current));
+      const gap = routeStopGap(zoom);
+      let lastKept: { x: number; y: number } | null = null;
       if (routeStops.length > 0) {
         routeStops.forEach((stop, index) => {
           if (!inView(stop)) return;
+          const end = index === 0 || index === routeStops.length - 1;
+          const chosen = stop.id === selectedStopIdRef.current;
+          const point = gap > 0 ? map.project([stop.lng, stop.lat]) : null;
+          if (
+            point &&
+            lastKept &&
+            !end &&
+            !chosen &&
+            Math.hypot(point.x - lastKept.x, point.y - lastKept.y) < gap
+          ) {
+            return;
+          }
+          if (point) lastKept = point;
           wanted.set(stop.id, {
             stop,
-            kind: index === 0 || index === routeStops.length - 1 ? "endpoint" : "route",
+            kind: end ? "endpoint" : "route",
           });
         });
       }
@@ -253,6 +316,7 @@ export function StopLayer({
     };
 
     syncRef.current = sync;
+    applyPaint();
     sync();
     map.on("moveend", sync);
     map.on("zoomend", sync);
@@ -275,8 +339,15 @@ export function StopLayer({
   }, [map, styleRevision, coarseRef, colorRef, darkRef, onSelectRef, satelliteRef, selectedStopIdRef, variantRef]);
 
   useEffect(() => {
+    if (mapHasStyle(map) && map.getLayer(STOP_LAYER)) {
+      map.setPaintProperty(
+        STOP_LAYER,
+        "circle-radius",
+        stopRadiusPaint(coarse ? TOUCH_SCALE : 1)
+      );
+    }
     syncRef.current();
-  }, [variant, color, selectedStopId, dark, satellite, coarse]);
+  }, [variant, color, selectedStopId, dark, satellite, coarse, map]);
 
   return null;
 }
