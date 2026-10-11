@@ -50,6 +50,7 @@ type TripPlannerProps = {
   onStart?: (plan: TripPlan, destination: TripPlace, times: PlanTimes | null) => void;
   onClose?: () => void;
   vehicles?: LiveBus[];
+  locatingOrigin?: boolean;
 };
 
 export function TripPlanner({
@@ -65,6 +66,7 @@ export function TripPlanner({
   onStart,
   onClose,
   vehicles = [],
+  locatingOrigin = false,
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
@@ -177,7 +179,8 @@ export function TripPlanner({
       .finally(() => setLocating(false));
   };
 
-  const showPlaceFields = editingPlaces || !destination || pickTarget != null;
+  const waitingForGps = locatingOrigin && !origin;
+  const showPlaceFields = editingPlaces || !origin || !destination || pickTarget != null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -188,7 +191,7 @@ export function TripPlanner({
               letter="A"
               color="#0f766e"
               label="Desde"
-              placeholder="Ej. Las Heras 1750"
+              placeholder="Mi ubicación"
               selected={origin}
               picking={pickTarget === "origin"}
               onPick={() => onPickTarget(pickTarget === "origin" ? null : "origin")}
@@ -198,10 +201,10 @@ export function TripPlanner({
               <button
                 type="button"
                 onClick={useMyLocation}
-                disabled={locating}
+                disabled={locating || locatingOrigin}
                 className="inline-flex items-center gap-1.5 py-1.5 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-60 md:py-0"
               >
-                <LocateFixed className={cn("size-3.5", locating && "animate-pulse")} />
+                <LocateFixed className={cn("size-3.5", (locating || locatingOrigin) && "animate-pulse")} />
                 Mi ubicación
               </button>
               {destination && (
@@ -288,7 +291,11 @@ export function TripPlanner({
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {!origin || !destination ? (
           <p className="px-4 py-8 text-center text-[13px] text-muted-foreground">
-            Origen y destino para ver cómo llegar.
+            {waitingForGps
+              ? "Buscando tu ubicación…"
+              : !origin && destination
+                ? "Indica el origen para ver cómo llegar."
+                : "Origen y destino para ver cómo llegar."}
           </p>
         ) : plans.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm leading-relaxed text-muted-foreground">
@@ -871,7 +878,7 @@ function useApproachingBuses(plans: TripPlan[]) {
   return { byPlan, ready };
 }
 
-/** Asks for a destination from the lines view. The origin is filled from GPS by the caller. */
+/** Asks for a destination from the lines view. Origin defaults to the current GPS point. */
 export function DestinationAsk({
   picking,
   suggestionsAbove = false,

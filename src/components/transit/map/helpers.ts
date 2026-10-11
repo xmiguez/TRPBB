@@ -44,6 +44,10 @@ export function placeFromGps(fix: { lat: number; lng: number }): TripPlace {
   };
 }
 
+export function isGpsPlace(place: TripPlace | null | undefined) {
+  return Boolean(place?.id.startsWith("geo:"));
+}
+
 /** A selected bus or train becomes an origin (or destination) at its current position. */
 export function placeFromVehicle(
   bus: LiveBus,

@@ -23,7 +23,7 @@ import {
 } from "@/components/transit/map/map-controls";
 import { MemoRouteLine } from "@/components/transit/map/route-line";
 import type { UserLocation } from "@/components/transit/map/types";
-import { mergeFix } from "@/lib/geolocation";
+import { geoWatchOptions, mergeFix } from "@/lib/geolocation";
 import { UserLocationLayer } from "@/components/transit/map/user-location-layer";
 import { Button } from "@/components/ui/button";
 import type { MapStop } from "@/lib/map-stops";
@@ -43,6 +43,7 @@ import type {
   TripMapPath,
   TripMapPin,
 } from "@/lib/types";
+import { useLatest } from "@/lib/use-latest";
 import { cn } from "@/lib/utils";
 import { StopLayer } from "@/components/transit/map/stop-layer";
 
@@ -73,6 +74,8 @@ type RouteMapViewProps = {
   sheetKey?: string;
   /** A stop was tapped on the map. */
   onStopOpen?: () => void;
+  /** Latest phone GPS used as the default trip origin. */
+  onUserLocation?: (location: UserLocation | null) => void;
 };
 
 export function RouteMapView({
@@ -98,7 +101,9 @@ export function RouteMapView({
   stopRequest = null,
   sheetKey = "",
   onStopOpen,
+  onUserLocation,
 }: RouteMapViewProps) {
+  const onUserLocationRef = useLatest(onUserLocation);
   const darkMap = useDarkMap();
   const satellite = useSatelliteMap();
   const color = readableRouteColor(line?.color ?? "#1e293b", darkMap);
@@ -338,33 +343,52 @@ export function RouteMapView({
   useEffect(() => {
     if (!tracking) return;
 
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const next = mergeFix(userLocationRef.current, {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracy: position.coords.accuracy,
-        });
-        if (next === userLocationRef.current) {
-          setLocating(false);
-          return;
-        }
-        userLocationRef.current = next;
-        setUserLocation(next);
+    const macintosh = /Macintosh/.test(navigator.userAgent);
+    const active = { id: 0 };
+    const onPoint = (position: GeolocationPosition) => {
+      const next = mergeFix(userLocationRef.current, {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+        accuracy: position.coords.accuracy,
+      });
+      if (next === userLocationRef.current) {
         setLocating(false);
-      },
-      () => {
-        if (userLocationRef.current) return;
-        setLocationError("No se pudo usar tu ubicación. Revisa el permiso del navegador.");
-        stopTracking();
-      },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-    );
+        return;
+      }
+      userLocationRef.current = next;
+      setUserLocation(next);
+      setLocating(false);
+    };
+    const start = (enableHighAccuracy: boolean) =>
+      navigator.geolocation.watchPosition(
+        onPoint,
+        (error) => {
+          if (userLocationRef.current) return;
+          if (error.code === error.PERMISSION_DENIED) {
+            setLocationError("No se pudo usar tu ubicación. Revisa el permiso del navegador.");
+            stopTracking();
+            return;
+          }
+          if (enableHighAccuracy) {
+            navigator.geolocation.clearWatch(active.id);
+            active.id = start(false);
+          }
+        },
+        geoWatchOptions({
+          enableHighAccuracy,
+          maximumAge: enableHighAccuracy ? 15_000 : 60_000,
+        })
+      );
 
+    active.id = start(!macintosh);
     return () => {
-      navigator.geolocation.clearWatch(watchId);
+      navigator.geolocation.clearWatch(active.id);
     };
   }, [stopTracking, tracking]);
+
+  useEffect(() => {
+    onUserLocationRef.current?.(userLocation);
+  }, [onUserLocationRef, userLocation]);
 
   const toggleMyLocation = () => {
     if (!tracking) {

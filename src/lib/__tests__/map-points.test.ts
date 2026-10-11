@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAP_POINT_LABEL,
+  isGpsPlace,
   placeFromGps,
   placeFromLatLng,
   placeFromVehicle,
@@ -35,6 +36,8 @@ describe("placeFromGps", () => {
       lat: -36.82712,
       lng: -73.05034,
     });
+    expect(isGpsPlace(placeFromGps({ lat: -36.82712, lng: -73.05034 }))).toBe(true);
+    expect(isGpsPlace(placeFromLatLng(-36.82, -73.04))).toBe(false);
   });
 });
 

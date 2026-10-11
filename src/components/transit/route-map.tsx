@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { UserLocation } from "@/components/transit/map/types";
 import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
 import type {
@@ -55,6 +56,7 @@ type RouteMapProps = {
   sheetKey?: string;
   /** A stop was tapped on the map. */
   onStopOpen?: () => void;
+  onUserLocation?: (location: UserLocation | null) => void;
 };
 
 export function RouteMap(props: RouteMapProps) {

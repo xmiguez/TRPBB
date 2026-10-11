@@ -1,6 +1,7 @@
-import { buildPathIndex, locateOnPath, metersBetween } from "@/lib/predict-bus";
+import { buildPathIndex, locateOnPath, metersBetween, projectedOnPath } from "@/lib/predict-bus";
 import {
   TRAIN_BOARD_BUFFER_S,
+  busEtaSeconds,
   walkSeconds,
   type PlanTimes,
   type TripLeg,
@@ -20,15 +21,26 @@ export type Guidance = {
   tone: "info" | "ok" | "warn" | "alert";
 };
 
-const BOARD_RADIUS_M = 45;
+const BOARD_RADIUS_M = 50;
 const ALIGHT_RADIUS_M = 70;
 const DEST_RADIUS_M = 40;
 const RIDE_START_M = 120;
 const ON_PATH_M = 60;
 const MAX_ACCURACY_M = 120;
+const ARRIVING_M = 120;
+const ARRIVING_S = 25;
 
 export function initialGuideState(plan: TripPlan): GuideState {
-  return { planId: plan.id, legIndex: 0, phase: plan.boarded ? "riding" : "toBoard" };
+  const atBoard = !plan.boarded && plan.boardWalk <= BOARD_RADIUS_M;
+  return {
+    planId: plan.id,
+    legIndex: 0,
+    phase: plan.boarded ? "riding" : atBoard ? "waiting" : "toBoard",
+  };
+}
+
+function atBoardStop(leg: TripLeg, fix: GuideFix) {
+  return metersBetween(fix, leg.board) <= BOARD_RADIUS_M;
 }
 
 const pathCache = new WeakMap<TripLeg, ReturnType<typeof buildPathIndex>>();
@@ -44,6 +56,12 @@ export function advanceGuide(
   destination: TripPlace,
   fix: GuideFix
 ): GuideState {
+  const first = plan.legs[state.legIndex];
+  // GPS within 50 m of the board stop counts as having arrived, even if the
+  // reading is coarse (Safari Mac Wi-Fi often reports a large accuracy).
+  if (state.phase === "toBoard" && first && atBoardStop(first, fix)) {
+    state = { ...state, phase: "waiting" };
+  }
   if (fix.accuracy > MAX_ACCURACY_M) return state;
   let current = state;
   for (let step = 0; step < 6; step += 1) {
@@ -53,7 +71,7 @@ export function advanceGuide(
 
     if (current.phase === "toBoard") {
       const onRide = rideProgress(leg, fix);
-      if (metersBetween(fix, leg.board) <= BOARD_RADIUS_M) next = { ...current, phase: "waiting" };
+      if (atBoardStop(leg, fix)) next = { ...current, phase: "waiting" };
       else if (onRide) next = { ...current, phase: "riding" };
     } else if (current.phase === "waiting") {
       if (rideProgress(leg, fix)) next = { ...current, phase: "riding" };
@@ -136,6 +154,50 @@ function waitText(seconds: number) {
   return `en ${mins} min`;
 }
 
+/**
+ * Seconds until the committed vehicle reaches the board stop. A live bus wins
+ * over the countdown frozen when the trip started, so a micro still far away
+ * is not announced as "llegando". Negative means it already passed.
+ */
+function waitLeft(
+  leg: TripLeg,
+  times: PlanTimes | null,
+  now: number,
+  vehicle: LiveBus | null
+): number | null {
+  if (leg.mode !== "train") {
+    const live = liveBoardWait(leg, vehicle, now);
+    if (live != null) return live;
+  }
+  if (times?.waitSeconds == null) return null;
+  return times.waitSeconds - (now - times.computedAt) / 1000;
+}
+
+function liveBoardWait(leg: TripLeg, vehicle: LiveBus | null, now: number): number | null {
+  if (!vehicle) return null;
+  const path = legPath(leg);
+  if (path) {
+    const located = projectedOnPath(path, vehicle, now);
+    const board = locateOnPath(path, leg.board);
+    if (located.dist <= 180 && board.dist <= 80) {
+      const remaining = board.along - located.along;
+      if (remaining < -ARRIVING_M) return remaining / 5.5;
+      if (remaining <= ARRIVING_M) return 0;
+      return busEtaSeconds(remaining);
+    }
+  }
+  const meters = metersBetween(vehicle, leg.board);
+  if (meters <= ARRIVING_M) return 0;
+  return busEtaSeconds(meters, vehicle.seenAt, now);
+}
+
+function waitDetail(left: number | null, train: boolean, headsign: string) {
+  if (left == null) return `Hacia ${headsign}`;
+  if (left < -ARRIVING_S) return train ? "Ese tren ya salió" : "La micro ya pasó este paradero";
+  if (left < ARRIVING_S) return train ? "El tren está llegando" : "La micro está llegando";
+  return `${train ? "Sale" : "Llega"} ${waitText(left)}`;
+}
+
 export function describeGuide(
   state: GuideState,
   plan: TripPlan,
@@ -149,27 +211,21 @@ export function describeGuide(
   const train = leg?.mode === "train";
   const vehicleWord = train ? "tren" : "micro";
   const ridingFix = vehicle ? { lat: vehicle.lat, lng: vehicle.lng } : fix;
-  const canLocate =
-    Boolean(fix) || Boolean(vehicle && (state.phase === "riding" || state.phase === "waiting"));
+  const boardMeters = fix ? metersBetween(fix, leg.board) : plan.boardWalk;
+  const phase =
+    state.phase === "toBoard" && boardMeters <= BOARD_RADIUS_M ? "waiting" : state.phase;
 
-  if (state.phase === "arrived") {
+  if (phase === "arrived") {
     return { title: "Llegaste a tu destino", detail: destination.label, tone: "ok" };
   }
-  if (!canLocate) {
-    return { title: "Buscando tu ubicación…", detail: "Activa el GPS para seguir el viaje", tone: "info" };
-  }
 
-  if (state.phase === "toBoard") {
-    if (!fix) {
-      return { title: "Buscando tu ubicación…", detail: "Activa el GPS para seguir el viaje", tone: "info" };
-    }
-    const meters = Math.round(metersBetween(fix, leg.board));
+  if (phase === "toBoard") {
+    const meters = Math.round(fix ? metersBetween(fix, leg.board) : plan.boardWalk);
     const transfer = state.legIndex > 0;
     let detail = `${meters} m · ${minutes(meters)} min a pie`;
     let tone: Guidance["tone"] = "info";
-    const ahead = !transfer && times?.waitSeconds != null;
-    if (ahead) {
-      const left = times.waitSeconds! - (now - times.computedAt) / 1000;
+    const left = !transfer ? waitLeft(leg, times, now, vehicle) : null;
+    if (left != null) {
       const slack = left - walkSeconds(meters) - (train ? TRAIN_BOARD_BUFFER_S : 0);
       if (slack < -30) {
         detail += train ? " · no alcanzas este tren" : " · no alcanzas esta micro";
@@ -192,31 +248,23 @@ export function describeGuide(
     };
   }
 
-  if (state.phase === "waiting") {
-    const left =
-      state.legIndex === 0 && times?.waitSeconds != null
-        ? times.waitSeconds - (now - times.computedAt) / 1000
-        : null;
+  if (phase === "waiting") {
+    const left = state.legIndex === 0 ? waitLeft(leg, times, now, vehicle) : null;
     return {
       title: `Espera ${leg.code} en ${leg.boardName}`,
-      detail:
-        left != null
-          ? left < 20
-            ? `${train ? "El tren" : "La micro"} está llegando`
-            : `${train ? "Sale" : "Llega"} ${waitText(left)}`
-          : `Hacia ${leg.headsign}`,
+      detail: waitDetail(left, train, leg.headsign),
       tone: left != null && left < 60 ? "warn" : "info",
     };
   }
 
-  if (state.phase === "riding") {
+  if (phase === "riding") {
     const progress = ridingProgress(state, plan, fix, vehicle, now);
     const stops = liveLegStops(leg);
     const next = nextStopOf(progress ?? undefined);
     const nextName = next ? stops.find((stop) => stop.id === next.stopId)?.name : null;
     const remaining = progress ? progress.filter((item) => item.state !== "passed").length : null;
-    const here = ridingFix ?? fix ?? leg.alight;
-    const meters = Math.round(metersBetween(here, leg.alight));
+    const here = ridingFix ?? fix;
+    const meters = Math.round(here ? metersBetween(here, leg.alight) : leg.rideMeters);
     const parts: string[] = [];
     if (remaining != null && remaining > 0) {
       parts.push(remaining === 1 ? "bajas en la próxima parada" : `faltan ${remaining} paradas`);
@@ -234,7 +282,7 @@ export function describeGuide(
   }
 
   const walkHere = fix ?? ridingFix;
-  const meters = Math.round(metersBetween(walkHere ?? destination, destination));
+  const meters = Math.round(walkHere ? metersBetween(walkHere, destination) : plan.alightWalk);
   return {
     title: "Camina a tu destino",
     detail: `${meters} m · ${minutes(meters)} min a pie`,

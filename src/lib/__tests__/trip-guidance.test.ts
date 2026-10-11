@@ -53,9 +53,23 @@ describe("advanceGuide", () => {
     expect(advanceGuide(state, plan, destination, fix(0)).phase).toBe("arrived");
   });
 
-  it("ignores imprecise fixes", () => {
+    it("treats a GPS point within 50 m of the board stop as already there", () => {
+    const walking = initialGuideState(plan);
+    expect(advanceGuide(walking, plan, destination, fix(255)).phase).toBe("waiting");
+    expect(advanceGuide(walking, plan, destination, { ...at(255), accuracy: 400 }).phase).toBe(
+      "waiting"
+    );
+    expect(describeGuide(walking, plan, destination, fix(255), null, now).title).toMatch(/Espera X/);
+  });
+
+  it("starts waiting when the origin is already at the board stop", () => {
+    const near = { ...plan, boardWalk: 40 } as TripPlan;
+    expect(initialGuideState(near).phase).toBe("waiting");
+  });
+
+  it("ignores imprecise fixes that are not at the board stop", () => {
     const state = initialGuideState(plan);
-    expect(advanceGuide(state, plan, destination, { ...at(300), accuracy: 500 })).toBe(state);
+    expect(advanceGuide(state, plan, destination, { ...at(100), accuracy: 500 })).toBe(state);
   });
 
   it("marks the checklist as it goes", () => {
@@ -135,7 +149,72 @@ describe("live guide stops", () => {
     const guidance = describeGuide(riding, boarded, dest, null, null, now, busAt(stops[2], "MOVE01"));
     expect(guidance.title).toMatch(/Baja/);
     expect(guidance.detail).not.toMatch(/Buscando/);
+    expect(guidance.detail).not.toMatch(/GPS/);
     expect(guidance.detail).toMatch(/parada/);
+  });
+
+  it("describes the walk from the planned origin when phone GPS is off", () => {
+    const walking = initialGuideState(plan);
+    const guidance = describeGuide(walking, plan, destination, null, null, now);
+    expect(guidance.title).toMatch(/Camina a Sube/);
+    expect(guidance.detail).toMatch(/300 m/);
+    expect(guidance.detail).not.toMatch(/GPS/);
+    expect(guidance.title).not.toMatch(/Buscando/);
+  });
+
+  it("keeps waiting instructions without asking for GPS", () => {
+    const waiting = { planId: "p", legIndex: 0, phase: "waiting" as const };
+    const guidance = describeGuide(waiting, plan, destination, null, null, now);
+    expect(guidance.title).toMatch(/Espera X/);
+    expect(guidance.detail).not.toMatch(/GPS/);
+  });
+
+  it("does not say a distant live bus is arriving just because the countdown ran out", () => {
+    const waiting = { planId: "p", legIndex: 0, phase: "waiting" as const };
+    const times = {
+      plate: "FAR1",
+      waitSeconds: 0,
+      leaveInSeconds: 0,
+      destSeconds: 900,
+      reporting: true,
+      computedAt: now,
+    };
+    const far: LiveBus = {
+      plate: "FAR1",
+      ...at(0),
+      bearing: 0,
+      direction: "I",
+      seenAt: new Date(now).toISOString(),
+    };
+    const guidance = describeGuide(waiting, plan, destination, fix(300), times, now, far);
+    expect(guidance.detail).not.toMatch(/está llegando/);
+    expect(guidance.detail).toMatch(/Llega/);
+  });
+
+  it("says the bus is arriving only when it is at the stop", () => {
+    const waiting = { planId: "p", legIndex: 0, phase: "waiting" as const };
+    const here: LiveBus = {
+      plate: "HERE1",
+      ...at(300),
+      bearing: 0,
+      direction: "I",
+      seenAt: new Date(now).toISOString(),
+    };
+    const guidance = describeGuide(waiting, plan, destination, fix(300), null, now, here);
+    expect(guidance.detail).toMatch(/está llegando/);
+  });
+
+  it("says the bus already passed when it is ahead of the stop", () => {
+    const waiting = { planId: "p", legIndex: 0, phase: "waiting" as const };
+    const past: LiveBus = {
+      plate: "PAST1",
+      ...at(800),
+      bearing: 0,
+      direction: "I",
+      seenAt: new Date(now).toISOString(),
+    };
+    const guidance = describeGuide(waiting, plan, destination, fix(300), null, now, past);
+    expect(guidance.detail).toMatch(/ya pasó/);
   });
 
   it("ticks checklist stops as the bus advances", () => {

@@ -16,6 +16,7 @@ import {
   type GuideState,
   type Guidance,
 } from "@/lib/trip-guidance";
+import { geoWatchOptions } from "@/lib/geolocation";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -31,33 +32,57 @@ const TONE: Record<Guidance["tone"], string> = {
 function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | null) {
   const [progress, setProgress] = useState<GuideState>(() => initialGuideState(plan));
   const [fix, setFix] = useState<GuideFix | null>(null);
-  const [denied, setDenied] = useState(false);
   const now = useNow(5_000);
   const progressRef = useRef(progress);
   progressRef.current = progress;
 
   useEffect(() => {
     if (!navigator.geolocation) return;
-    const id = navigator.geolocation.watchPosition(
-      (position) => {
-        const next = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracy: position.coords.accuracy,
-        };
-        setFix(next);
-        const moved = advanceGuide(progressRef.current, plan, destination, next);
-        if (moved !== progressRef.current) {
-          progressRef.current = moved;
-          setProgress(moved);
-        }
-      },
-      (error) => {
-        if (error.code === error.PERMISSION_DENIED) setDenied(true);
-      },
-      { enableHighAccuracy: true, maximumAge: 2_000, timeout: 20_000 }
-    );
-    return () => navigator.geolocation.clearWatch(id);
+    let watchId = 0;
+    let cancelled = false;
+
+    const start = () => {
+      if (cancelled || watchId) return;
+      watchId = navigator.geolocation.watchPosition(
+        (position) => {
+          const next = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: position.coords.accuracy,
+          };
+          setFix(next);
+          const moved = advanceGuide(progressRef.current, plan, destination, next);
+          if (moved !== progressRef.current) {
+            progressRef.current = moved;
+            setProgress(moved);
+          }
+        },
+        () => undefined,
+        geoWatchOptions({
+          enableHighAccuracy: !/Macintosh/.test(navigator.userAgent),
+          maximumAge: 15_000,
+        })
+      );
+    };
+
+    // Reviewing a plan must not prompt for GPS. Follow live only if already allowed.
+    const permissions = navigator.permissions;
+    if (permissions && "query" in permissions) {
+      void permissions
+        .query({ name: "geolocation" })
+        .then((status) => {
+          if (status.state === "granted") start();
+          status.onchange = () => {
+            if (status.state === "granted") start();
+          };
+        })
+        .catch(() => undefined);
+    }
+
+    return () => {
+      cancelled = true;
+      if (watchId) navigator.geolocation.clearWatch(watchId);
+    };
   }, [destination, plan]);
 
   useEffect(() => {
@@ -82,7 +107,7 @@ function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | n
     });
   }, [destination, plan, vehicle]);
 
-  return { progress, fix, denied, now };
+  return { progress, fix, now };
 }
 
 export function TripGuide({
@@ -99,17 +124,10 @@ export function TripGuide({
   onExpand: () => void;
 }) {
   const { plan, destination, times } = guided;
-  const { progress, fix, denied, now } = useGuide(guided, vehicle);
+  const { progress, fix, now } = useGuide(guided, vehicle);
   const guidance = useMemo(
-    () =>
-      denied && !vehicle
-        ? ({
-            title: "Sin acceso a tu ubicación",
-            detail: "Permite el GPS en el navegador para seguir el viaje",
-            tone: "warn",
-          } satisfies Guidance)
-        : describeGuide(progress, plan, destination, fix, times, now, vehicle),
-    [denied, destination, fix, now, plan, progress, times, vehicle]
+    () => describeGuide(progress, plan, destination, fix, times, now, vehicle),
+    [destination, fix, now, plan, progress, times, vehicle]
   );
   const stops = useMemo(
     () => ridingProgress(progress, plan, fix, vehicle, now),

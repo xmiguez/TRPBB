@@ -20,8 +20,9 @@ import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripGuide, type GuidedTrip } from "@/components/transit/trip-guide";
 import { DestinationAsk, TripPlanner } from "@/components/transit/trip-planner";
-import { placeFromGps, placeFromVehicle } from "@/components/transit/map/helpers";
-import { acquireFix } from "@/lib/geolocation";
+import { isGpsPlace, placeFromGps, placeFromVehicle } from "@/components/transit/map/helpers";
+import type { UserLocation } from "@/components/transit/map/types";
+import { acquireFix, mergeFix, type Fix } from "@/lib/geolocation";
 import { findStop, type MapStop } from "@/lib/map-stops";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
@@ -126,7 +127,11 @@ export function TransitShell() {
 
   const guidedRef = useRef(guided);
   guidedRef.current = guided;
+  const originRef = useRef(origin);
+  originRef.current = origin;
+  const lastFixRef = useRef<Fix | null>(null);
   const gpsOriginSeq = useRef(0);
+  const [locatingOrigin, setLocatingOrigin] = useState(false);
 
   const handleTripSelect = useCallback((plan: TripPlan | null, focusMap?: boolean) => {
     if (guidedRef.current) return;
@@ -382,8 +387,35 @@ export function TransitShell() {
     else setPanelOpen((open) => !open);
   };
 
+  const applyGpsOrigin = (fix: Fix, replace: boolean) => {
+    const next = mergeFix(lastFixRef.current, fix);
+    lastFixRef.current = next;
+    const place = placeFromGps(next);
+    setOrigin((current) => (replace || !current || isGpsPlace(current) ? place : current));
+  };
+
+  const fillGpsOrigin = (replace = false) => {
+    if (guidedRef.current) return;
+    const current = originRef.current;
+    if (!replace && current && (current.kind === "bus" || current.kind === "train")) return;
+    if (lastFixRef.current) applyGpsOrigin(lastFixRef.current, replace);
+    const request = ++gpsOriginSeq.current;
+    setLocatingOrigin(!lastFixRef.current);
+    acquireFix({ timeoutMs: 8_000, maximumAge: 30_000 })
+      .then((fix) => {
+        if (request !== gpsOriginSeq.current || guidedRef.current) return;
+        applyGpsOrigin(fix, replace);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (request === gpsOriginSeq.current) setLocatingOrigin(false);
+      });
+  };
+
   const startPlanFromVehicle = (place: TripPlace) => {
     if (guidedRef.current) return;
+    gpsOriginSeq.current += 1;
+    setLocatingOrigin(false);
     setOrigin(place);
     setDestination(null);
     setTrip(null);
@@ -396,9 +428,8 @@ export function TransitShell() {
     setPanelOpen(false);
   };
 
-  const startPlanToHeldPlace = (place: TripPlace, here?: { lat: number; lng: number } | null) => {
+  const startPlanToHeldPlace = (place: TripPlace, here?: UserLocation | null) => {
     if (guidedRef.current) return;
-    const request = ++gpsOriginSeq.current;
     setDestination(place);
     setTrip(null);
     setGuided(null);
@@ -410,16 +441,9 @@ export function TransitShell() {
     setPickTarget(null);
     setPanelOpen(true);
     if (here && Number.isFinite(here.lat) && Number.isFinite(here.lng)) {
-      setOrigin(placeFromGps(here));
-      return;
+      applyGpsOrigin(here, true);
     }
-    setOrigin(null);
-    acquireFix({ timeoutMs: 8_000, maximumAge: 15_000 })
-      .then((fix) => {
-        if (request !== gpsOriginSeq.current || guidedRef.current) return;
-        setOrigin(placeFromGps(fix));
-      })
-      .catch(() => undefined);
+    fillGpsOrigin(true);
   };
 
   const handleSelectLine = (lineId: string, variantId?: string, plate?: string) => {
@@ -494,9 +518,14 @@ export function TransitShell() {
           pickGuard={pickGuard}
           onPlanFromVehicle={guided ? undefined : startPlanFromVehicle}
           freezeView={Boolean(guided)}
+          onUserLocation={(location) => {
+            if (location) lastFixRef.current = mergeFix(lastFixRef.current, location);
+          }}
           onPickPlace={(place) => {
             if (guided) return;
             if (pickTarget === "origin") {
+              gpsOriginSeq.current += 1;
+              setLocatingOrigin(false);
               setOrigin(place);
               if (!destination) {
                 setPickTarget("destination");
@@ -509,7 +538,9 @@ export function TransitShell() {
               }
               setDestination(place);
               if (!origin) {
-                setPickTarget("origin");
+                fillGpsOrigin(true);
+                setPickTarget(null);
+                setPanelOpen(true);
                 return;
               }
             }
@@ -702,15 +733,21 @@ export function TransitShell() {
               origin={origin}
               destination={destination}
               pickTarget={pickTarget}
+              locatingOrigin={locatingOrigin}
               onOrigin={(place) => {
                 if (guided) return;
+                gpsOriginSeq.current += 1;
+                setLocatingOrigin(false);
                 setOrigin(place);
                 if (place) setPickTarget(null);
               }}
               onDestination={(place) => {
                 if (guided) return;
                 setDestination(place);
-                if (place) setPickTarget(null);
+                if (place) {
+                  setPickTarget(null);
+                  if (!originRef.current) fillGpsOrigin(true);
+                }
               }}
               onPickTarget={(target) => {
                 if (guided) return;
@@ -724,6 +761,8 @@ export function TransitShell() {
               }}
               vehicles={liveBuses}
               onClose={() => {
+                gpsOriginSeq.current += 1;
+                setLocatingOrigin(false);
                 setOrigin(null);
                 setDestination(null);
                 setTrip(null);
