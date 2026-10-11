@@ -1,6 +1,6 @@
 import type { Marker } from "mapbox-gl";
 import type { RefObject } from "react";
-import { isUserZooming } from "@/components/transit/map/html-markers";
+import { isMapZooming } from "@/components/transit/map/html-markers";
 import { glideStep, locateOnPath, pointAlongPath, type PathIndex, type PredictedBus } from "@/lib/predict-bus";
 
 const GLIDE_TAU_S = 3;
@@ -19,20 +19,64 @@ type Glider = {
   shown: { lat: number; lng: number };
   along: { path: PathIndex; value: number; speed: number } | null;
   turn: { value: number; applied: number; el: HTMLElement | null };
+  needsPaint: boolean;
+};
+
+type GlideMemory = {
+  shown: { lat: number; lng: number };
+  along: Glider["along"];
+  turn: number;
+  at: number;
 };
 
 const gliders = new Set<Glider>();
+const memory = new Map<string, GlideMemory>();
+const MEMORY_MS = 120_000;
 let raf = 0;
 let last = 0;
 
-function stepGlider(glider: Glider, dt: number) {
-  const marker = glider.markerRef.current;
-  if (!marker || dt <= 0) return;
+function remember(glider: Glider) {
+  memory.set(glider.target.plate, {
+    shown: glider.shown,
+    along: glider.along,
+    turn: glider.turn.value,
+    at: Date.now(),
+  });
+}
 
+function pruneMemory() {
+  const cutoff = Date.now() - MEMORY_MS;
+  for (const [plate, item] of memory) {
+    if (item.at < cutoff) memory.delete(plate);
+  }
+}
+
+/** Last on-screen position for this plate, so a remount after a GPS zoom does not jump. */
+export function busGlideOrigin(bus: PredictedBus) {
+  const saved = memory.get(bus.plate);
+  if (!saved || Date.now() - saved.at > MEMORY_MS) return { lat: bus.lat, lng: bus.lng };
+  return saved.shown;
+}
+
+function paintGlider(glider: Glider) {
+  const marker = glider.markerRef.current;
+  if (!marker) return;
+  glider.needsPaint = false;
+  marker.setLngLat([glider.shown.lng, glider.shown.lat]);
+  const turn = glider.turn;
+  const rotor = marker.getElement()?.querySelector<HTMLElement>("[data-rot]") ?? null;
+  if (rotor && (rotor !== turn.el || Math.abs(turn.value - turn.applied) > 0.5)) {
+    rotor.style.transform = `rotate(${turn.value}deg)`;
+    turn.applied = turn.value;
+  }
+  turn.el = rotor;
+}
+
+function stepGlider(glider: Glider, dt: number, write: boolean) {
   const goal = glider.target;
   const glide = goal.glide;
 
-  if (glide) {
+  if (dt > 0 && glide) {
     if (glider.along?.path !== glide.path) {
       const located = locateOnPath(glide.path, glider.shown);
       glider.along = {
@@ -54,54 +98,60 @@ function stepGlider(glider: Glider, dt: number) {
     const ahead = pointAlongPath(glide.path, stepped.along + HEADING_LOOKAHEAD_M).heading;
     const turn = glider.turn;
     const diff = ((((ahead - turn.value) % 360) + 540) % 360) - 180;
-    const value = turn.value + diff * (1 - Math.exp(-dt * HEADING_EASE));
-    const rotor = marker.getElement()?.querySelector<HTMLElement>("[data-rot]") ?? null;
-    if (rotor && (rotor !== turn.el || Math.abs(value - turn.applied) > 0.5)) {
-      rotor.style.transform = `rotate(${value}deg)`;
-      turn.applied = value;
-    }
-    turn.value = value;
-    turn.el = rotor;
+    turn.value += diff * (1 - Math.exp(-dt * HEADING_EASE));
+    if (Math.abs(diff) > 0.5) glider.needsPaint = true;
     const moved =
       Math.abs(point.lat - glider.shown.lat) > 1e-7 ||
       Math.abs(point.lng - glider.shown.lng) > 1e-7;
-    if (!moved) return;
-    glider.shown = point;
-    marker.setLngLat([point.lng, point.lat]);
-    return;
+    if (moved) {
+      glider.shown = point;
+      glider.needsPaint = true;
+    }
+  } else if (dt > 0) {
+    glider.along = null;
+    const from = glider.shown;
+    const mx = METERS_PER_DEG_LNG * Math.cos((from.lat * Math.PI) / 180);
+    const dx = (goal.lng - from.lng) * mx;
+    const dy = (goal.lat - from.lat) * METERS_PER_DEG_LAT;
+    const dist = Math.hypot(dx, dy);
+    if (dist >= 0.01) {
+      const heading = (goal.bearing * Math.PI) / 180;
+      const forward = dx * Math.sin(heading) + dy * Math.cos(heading);
+      if (!(forward < 0 && dist < GLIDE_HOLD_M)) {
+        if (dist > GLIDE_SNAP_M || dist < GLIDE_REST_M) {
+          glider.shown = { lat: goal.lat, lng: goal.lng };
+        } else {
+          const speed = Math.min(GLIDE_MAX_SPEED, dist / GLIDE_TAU_S);
+          const k = Math.min(dist, speed * dt) / dist;
+          glider.shown = {
+            lat: from.lat + (dy * k) / METERS_PER_DEG_LAT,
+            lng: from.lng + (dx * k) / mx,
+          };
+        }
+        glider.needsPaint = true;
+      }
+    }
   }
 
-  glider.along = null;
-  const from = glider.shown;
-  const mx = METERS_PER_DEG_LNG * Math.cos((from.lat * Math.PI) / 180);
-  const dx = (goal.lng - from.lng) * mx;
-  const dy = (goal.lat - from.lat) * METERS_PER_DEG_LAT;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 0.01) return;
+  remember(glider);
+  if (write && glider.needsPaint) paintGlider(glider);
+}
 
-  const heading = (goal.bearing * Math.PI) / 180;
-  const forward = dx * Math.sin(heading) + dy * Math.cos(heading);
-  if (forward < 0 && dist < GLIDE_HOLD_M) return;
-
-  if (dist > GLIDE_SNAP_M || dist < GLIDE_REST_M) {
-    glider.shown = { lat: goal.lat, lng: goal.lng };
-  } else {
-    const speed = Math.min(GLIDE_MAX_SPEED, dist / GLIDE_TAU_S);
-    const k = Math.min(dist, speed * dt) / dist;
-    glider.shown = {
-      lat: from.lat + (dy * k) / METERS_PER_DEG_LAT,
-      lng: from.lng + (dx * k) / mx,
-    };
-  }
-  marker.setLngLat([glider.shown.lng, glider.shown.lat]);
+/** One integration step. `write` false keeps the new position without touching the marker. */
+export function advanceBusGlider(glider: Glider, dt: number, write: boolean) {
+  stepGlider(glider, dt, write);
 }
 
 function loop(time: number) {
   raf = window.requestAnimationFrame(loop);
   const dt = Math.min((time - last) / 1000, 0.25);
   last = time;
-  if (dt <= 0 || isUserZooming()) return;
-  for (const glider of gliders) stepGlider(glider, dt);
+  if (dt <= 0) return;
+  // A GPS follow zooms the camera. Keep integrating through that zoom and paint
+  // when it ends, so the on-screen position is the one we already computed.
+  const write = !isMapZooming();
+  for (const glider of gliders) stepGlider(glider, dt, write);
+  if (memory.size > gliders.size + 32) pruneMemory();
 }
 
 function ensureLoop() {
@@ -120,12 +170,24 @@ export function createBusGlider(
   markerRef: RefObject<Marker | null>,
   bus: PredictedBus
 ): Glider {
+  const saved = memory.get(bus.plate);
+  if (!saved || Date.now() - saved.at > MEMORY_MS) {
+    return {
+      markerRef,
+      target: bus,
+      shown: { lat: bus.lat, lng: bus.lng },
+      along: null,
+      turn: { value: bus.bearing || 0, applied: Number.NaN, el: null },
+      needsPaint: false,
+    };
+  }
   return {
     markerRef,
     target: bus,
-    shown: { lat: bus.lat, lng: bus.lng },
-    along: null,
-    turn: { value: bus.bearing || 0, applied: Number.NaN, el: null },
+    shown: saved.shown,
+    along: saved.along,
+    turn: { value: saved.turn, applied: Number.NaN, el: null },
+    needsPaint: true,
   };
 }
 
@@ -133,6 +195,7 @@ export function startBusGlider(glider: Glider) {
   gliders.add(glider);
   ensureLoop();
   return () => {
+    remember(glider);
     gliders.delete(glider);
     stopIfIdle();
   };

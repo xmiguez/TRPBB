@@ -3,13 +3,42 @@ import { mapHasStyle } from "@/components/transit/map/helpers";
 
 const tracked = new Set<Marker>();
 let paused = false;
+let zooming = false;
 let mapRef: MapboxMap | null = null;
+const settled = new Set<() => void>();
 
 const BUS_FULL_SIZE_ZOOM = 16;
 const VEHICLE_BOOST = 1.2;
 
 export function isUserZooming() {
   return paused;
+}
+
+/** True during any zoom, including the fly that starts when GPS following turns on. */
+export function isMapZooming() {
+  return zooming;
+}
+
+/**
+ * Runs immediately when the camera is still, or once the current zoom ends.
+ * A position or icon update that arrives mid-zoom is kept and applied then.
+ */
+export function whenZoomSettles(fn: () => void) {
+  if (!zooming) {
+    fn();
+    return () => {};
+  }
+  settled.add(fn);
+  return () => {
+    settled.delete(fn);
+  };
+}
+
+function settleZoom() {
+  zooming = false;
+  const pending = [...settled];
+  settled.clear();
+  for (const fn of pending) fn();
 }
 
 export function applyMarkerScale(map: MapboxMap) {
@@ -38,6 +67,7 @@ export function bindHtmlMarkerZoomPause(map: MapboxMap) {
   applyMarkerScale(map);
 
   const pause = (event: { type: "zoomstart"; target: MapboxMap }) => {
+    zooming = true;
     const originalEvent =
       "originalEvent" in event ? (event as { originalEvent?: Event }).originalEvent : undefined;
     // flyTo/easeTo have no originalEvent; those camera moves keep the glide running.
@@ -48,9 +78,10 @@ export function bindHtmlMarkerZoomPause(map: MapboxMap) {
     if (mapHasStyle(map)) applyMarkerScale(map);
   };
   const resume = () => {
-    if (!paused) return;
+    const userZoom = paused;
     paused = false;
-    resumeScale();
+    if (userZoom) resumeScale();
+    settleZoom();
   };
 
   map.on("zoomstart", pause);
@@ -63,6 +94,8 @@ export function bindHtmlMarkerZoomPause(map: MapboxMap) {
     if (mapRef === map) {
       mapRef = null;
       paused = false;
+      zooming = false;
+      settled.clear();
       tracked.clear();
     }
   };

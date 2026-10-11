@@ -339,25 +339,40 @@ export function FocusUser({
       return;
     }
     if (!location) return;
-    if (mapZooming(map)) return;
-    const recenter = token !== lastToken.current;
-    lastToken.current = token;
-    programmatic.current = true;
-    const release = () => {
-      programmatic.current = false;
+
+    let cancelled = false;
+    const run = () => {
+      if (cancelled || mapZooming(map)) return;
+      const recenter = token !== lastToken.current;
+      lastToken.current = token;
+      const zoom = Math.max(map.getZoom(), LOCATION_ZOOM);
+      const target = latLngForVisibleView(map, location, zoom);
+      const first = !didFly.current || recenter;
+      if (!first) {
+        const here = map.getCenter();
+        if (lngLatDistance({ lat: here.lat, lng: here.lng }, target) < 10) return;
+      }
+      programmatic.current = true;
+      const release = () => {
+        programmatic.current = false;
+      };
+      map.once("moveend", release);
+      window.setTimeout(release, 700);
+      if (first) {
+        didFly.current = true;
+        map.flyTo({ center: [target.lng, target.lat], zoom, duration: 650 });
+        return;
+      }
+      map.jumpTo({ center: [target.lng, target.lat] });
     };
-    map.once("moveend", release);
-    window.setTimeout(release, 700);
-    const zoom = Math.max(map.getZoom(), LOCATION_ZOOM);
-    const target = latLngForVisibleView(map, location, zoom);
-    if (!didFly.current || recenter) {
-      didFly.current = true;
-      map.flyTo({ center: [target.lng, target.lat], zoom, duration: 650 });
-      return;
-    }
-    const here = map.getCenter();
-    if (lngLatDistance({ lat: here.lat, lng: here.lng }, target) < 10) return;
-    map.jumpTo({ center: [target.lng, target.lat] });
+
+    run();
+    // Fixes that arrive while the opening zoom is in flight are applied when it ends.
+    map.on("zoomend", run);
+    return () => {
+      cancelled = true;
+      map.off("zoomend", run);
+    };
   }, [follow, location, map, sheetKey, token]);
 
   return null;

@@ -222,18 +222,27 @@ export function FleetSymbolLayer({
   }, [busesRef, map, onOpenRef, pickingRef, pillsRef, popupRoot, styleRevision]);
 
   useEffect(() => {
-    if (!mapHasStyle(map)) return;
-    const pills = new Map<string, { color: string; label: string }>();
-    for (const feature of data.features) {
-      const { color, label } = feature.properties;
-      if (!color || !label) continue;
-      pills.set(pillId(color, label), { color, label });
-    }
-    pillsRef.current = pills;
-    ensurePills(map, [...pills.values()]);
-    const source = map.getSource(FLEET_SOURCE) as GeoJSONSource | undefined;
-    source?.setData(data);
-    raiseFleet(map);
+    const apply = () => {
+      if (!mapHasStyle(map) || !map.getSource(FLEET_SOURCE)) return;
+      const pills = new Map<string, { color: string; label: string }>();
+      for (const feature of data.features) {
+        const { color, label } = feature.properties;
+        if (!color || !label) continue;
+        pills.set(pillId(color, label), { color, label });
+      }
+      pillsRef.current = pills;
+      ensurePills(map, [...pills.values()]);
+      const source = map.getSource(FLEET_SOURCE) as GeoJSONSource | undefined;
+      source?.setData(data);
+      raiseFleet(map);
+    };
+    apply();
+    // The zoom that follows the GPS button can drop symbol images. Put the
+    // latest positions back when that zoom finishes.
+    map.on("zoomend", apply);
+    return () => {
+      map.off("zoomend", apply);
+    };
   }, [data, map, styleRevision]);
 
   useEffect(() => {

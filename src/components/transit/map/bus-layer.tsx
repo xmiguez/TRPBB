@@ -4,9 +4,9 @@ import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "reac
 import { createPortal } from "react-dom";
 import { Marker, Popup } from "mapbox-gl";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
-import { createBusGlider, startBusGlider } from "@/components/transit/map/bus-glide";
+import { busGlideOrigin, createBusGlider, startBusGlider } from "@/components/transit/map/bus-glide";
 import { latLngForVisibleView, lngLatDistance, mapHasStyle, readableRouteColor } from "@/components/transit/map/helpers";
-import { isUserZooming, trackHtmlMarker } from "@/components/transit/map/html-markers";
+import { trackHtmlMarker, whenZoomSettles } from "@/components/transit/map/html-markers";
 import { useViewport } from "@/components/transit/map/hooks";
 import { FleetSymbolLayer } from "@/components/transit/map/fleet-layer";
 import { useMap } from "@/components/transit/map/map-context";
@@ -159,7 +159,7 @@ const LiveBusMarker = memo(function LiveBusMarker({
   const popupRef = useRef<Popup | null>(null);
   const [popupRoot] = useState(() => document.createElement("div"));
   const [open, setOpen] = useState(false);
-  const [start] = useState(() => ({ lat: bus.lat, lng: bus.lng }));
+  const [start] = useState(() => busGlideOrigin(bus));
   const onOpenRef = useLatest(onOpen);
   const busRef = useLatest(bus);
   const pickingRef = useLatest(Boolean(picking));
@@ -224,11 +224,12 @@ const LiveBusMarker = memo(function LiveBusMarker({
   }, [map, plate, start.lat, start.lng]);
 
   useEffect(() => {
-    if (isUserZooming()) return;
-    const marker = markerRef.current;
-    if (!marker) return;
-    marker.getElement().innerHTML = icon.html;
-    marker.setOffset([-icon.anchorX, -icon.anchorY]);
+    return whenZoomSettles(() => {
+      const marker = markerRef.current;
+      if (!marker) return;
+      marker.getElement().innerHTML = icon.html;
+      marker.setOffset([-icon.anchorX, -icon.anchorY]);
+    });
   }, [icon]);
 
   useEffect(() => {

@@ -46,6 +46,9 @@ export function useViewport(map: MapboxMap, zoomingRef: { current: boolean }) {
       zoomingRef.current = true;
     };
     const onEnd = () => {
+      // A GPS fly fires moveend only after the zoom flag drops. Ignore any
+      // earlier one so the cull box does not throw buses away mid-flight.
+      if (map.isZooming()) return;
       zoomingRef.current = false;
       const zoom = map.getZoom();
       const raw = viewBoxFromMap(map);
