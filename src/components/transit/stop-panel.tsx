@@ -190,11 +190,11 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
                     >
                       {line.code}
                     </span>
-                    <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-                        {line.direction === "I" ? "Ida" : "Vuelta"} · {line.headsign}
+                    <span className="flex min-w-0 flex-1 flex-col leading-tight md:flex-row md:items-baseline md:gap-2">
+                      <span className="truncate text-xs text-muted-foreground md:min-w-0 md:flex-1">
+                        {line.headsign}
                       </span>
-                      <span className="hidden max-w-[46%] shrink-0 truncate text-[10px] leading-none text-muted-foreground/55 md:inline">
+                      <span className="truncate text-[10px] leading-none text-muted-foreground/70 md:max-w-[46%] md:shrink-0">
                         {operatorForLine(line.code)}
                       </span>
                     </span>
