@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import type { Map as MapboxMap, MapMouseEvent } from "mapbox-gl";
 import {
   boundsOf,
@@ -22,14 +21,22 @@ import type { UserLocation } from "@/components/transit/map/types";
 import type { Coordinates } from "@/lib/types";
 import { useLatest } from "@/lib/use-latest";
 
-export function BindMap({ mapRef }: { mapRef: { current: MapboxMap | null } }) {
+export function BindMap({
+  mapRef,
+  onReady,
+}: {
+  mapRef: { current: MapboxMap | null };
+  onReady?: (map: MapboxMap | null) => void;
+}) {
   const map = useMap();
   useEffect(() => {
     mapRef.current = map;
+    onReady?.(map);
     return () => {
       mapRef.current = null;
+      onReady?.(null);
     };
-  }, [map, mapRef]);
+  }, [map, mapRef, onReady]);
   return null;
 }
 
@@ -129,12 +136,12 @@ export function TouchRotate() {
 }
 
 /** North stays aimed at geographic north. A tap returns the map to north-up. */
-export function NorthCompass({ slot }: { slot: HTMLElement | null }) {
-  const map = useMap();
+export function NorthCompass({ map }: { map: MapboxMap | null }) {
   const coarse = useCoarsePointer();
-  const [bearing, setBearing] = useState(() => map.getBearing());
+  const [bearing, setBearing] = useState(0);
 
   useEffect(() => {
+    if (!map) return;
     const sync = () => setBearing(map.getBearing());
     sync();
     map.on("rotate", sync);
@@ -143,9 +150,9 @@ export function NorthCompass({ slot }: { slot: HTMLElement | null }) {
     };
   }, [map]);
 
-  if (!slot || (!coarse && Math.abs(bearing) < 0.5)) return null;
+  if (!map || (!coarse && Math.abs(bearing) < 0.5)) return null;
 
-  return createPortal(
+  return (
     <button
       type="button"
       aria-label={Math.abs(bearing) < 0.5 ? "Norte arriba" : "Volver al norte"}
@@ -153,7 +160,7 @@ export function NorthCompass({ slot }: { slot: HTMLElement | null }) {
         if (Math.abs(map.getBearing()) < 0.5) return;
         map.easeTo({ bearing: 0, duration: 450 });
       }}
-      className="grid size-10 place-items-center rounded-full bg-[#1c1c1e] shadow-[0_1px_4px_rgba(15,23,42,0.35)] ring-2 ring-white md:size-8"
+      className="grid size-10 shrink-0 place-items-center rounded-full bg-[#1c1c1e] shadow-[0_1px_4px_rgba(15,23,42,0.35)] ring-2 ring-white md:size-8"
     >
       <span className="block size-full" style={{ transform: `rotate(${-bearing}deg)` }}>
         <svg viewBox="0 0 40 40" className="size-full" aria-hidden>
@@ -174,8 +181,7 @@ export function NorthCompass({ slot }: { slot: HTMLElement | null }) {
           </text>
         </svg>
       </span>
-    </button>,
-    slot
+    </button>
   );
 }
 

@@ -29,7 +29,7 @@ export function StopPanel(props: StopPanelProps) {
 
 // On phones the card sits above the bottom sheet and leaves room for the map buttons on the right.
 const PANEL_CLASS =
-  "pointer-events-auto absolute z-[500] flex w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl transition-[bottom] duration-200 max-md:right-16 max-md:bottom-[calc(var(--sheet-h,0px)+0.75rem)] max-md:left-3 max-md:max-h-[min(40dvh,calc(100%-var(--sheet-h,0px)-5rem))] md:top-3 md:right-3 md:max-h-[min(24rem,calc(100%-6rem))] md:w-[min(20rem,calc(100%-1.5rem))]";
+  "pointer-events-auto absolute z-[500] flex w-auto flex-col overflow-hidden rounded-2xl border border-border/50 bg-background/80 shadow-sm backdrop-blur-xl transition-[bottom] duration-200 max-md:right-[4.75rem] max-md:bottom-[max(calc(var(--sheet-h,0px)+0.75rem),calc(4.5rem+env(safe-area-inset-bottom)))] max-md:left-3 max-md:max-h-[min(13.25rem,calc(100%-var(--sheet-h,0px)-4.5rem))] md:top-3 md:right-3 md:max-h-[min(24rem,calc(100%-6rem))] md:w-[min(20rem,calc(100%-1.5rem))]";
 
 const timeFormat = new Intl.DateTimeFormat("es-CL", {
   timeZone: "America/Santiago",
@@ -134,7 +134,10 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
               ? "Buscando micros…"
               : live.status === "error"
                 ? "Sin posición en vivo"
-                : `${listedLines.length} ${listedLines.length === 1 ? "recorrido" : "recorridos"} · toca una patente para seguirla`}
+                : `${listedLines.length} ${listedLines.length === 1 ? "recorrido" : "recorridos"}`}
+            {live.status === "live" && (
+              <span className="hidden md:inline"> · toca una patente para seguirla</span>
+            )}
           </p>
         </div>
         {reportsAvailable() && (
@@ -166,7 +169,7 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
           className="border-t border-border/40 px-3 py-2"
         />
       )}
-      <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1 md:px-2 md:py-2">
         {stop.lines.length === 0 ? (
           <li className="px-1 py-3 text-sm text-muted-foreground">
             Este paradero no tiene recorridos cargados.
@@ -175,11 +178,11 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
           listedLines.map(({ line, arrivals }) => {
             return (
               <li key={line.serviceId} className="flex items-start gap-1">
-                <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1 py-1 md:flex-col md:px-1.5 md:py-1.5 max-md:flex-row max-md:items-center max-md:gap-1.5">
                   <button
                     type="button"
                     onClick={() => onSelectLine(`line-${line.code}`, line.serviceId)}
-                    className="flex items-center gap-1.5 rounded-md text-left transition-colors duration-200 hover:bg-muted"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left transition-colors duration-200 hover:bg-muted"
                   >
                     <span
                       className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold text-white"
@@ -191,12 +194,12 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
                       <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                         {line.direction === "I" ? "Ida" : "Vuelta"} · {line.headsign}
                       </span>
-                      <span className="max-w-[46%] shrink-0 truncate text-[10px] leading-none text-muted-foreground/55">
+                      <span className="hidden max-w-[46%] shrink-0 truncate text-[10px] leading-none text-muted-foreground/55 md:inline">
                         {operatorForLine(line.code)}
                       </span>
                     </span>
                   </button>
-                  <span className="flex flex-wrap gap-1">
+                  <span className="flex flex-wrap gap-1 max-md:shrink-0 max-md:flex-nowrap max-md:[&>:nth-child(n+2)]:hidden">
                     {arrivals.length > 0 ? (
                       arrivals.slice(0, SHOWN_ARRIVALS).map((arrival) => {
                         const liveBus = (live.buses[line.serviceId] ?? []).find(
@@ -230,8 +233,9 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
                     ) : live.status === "loading" || live.status === "idle" ? (
                       <span className="text-[11px] text-muted-foreground">Buscando micros…</span>
                     ) : (
-                      <span className="text-[11px] text-muted-foreground">
-                        Ninguna micro se acerca
+                      <span className="text-[11px] text-muted-foreground whitespace-nowrap">
+                        <span className="md:hidden">Sin micros cerca</span>
+                        <span className="hidden md:inline">Ninguna micro se acerca</span>
                       </span>
                     )}
                   </span>

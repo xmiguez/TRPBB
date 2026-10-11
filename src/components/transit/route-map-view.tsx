@@ -189,7 +189,7 @@ export function RouteMapView({
   const skipMapClear = useRef(false);
   const ignorePickUntil = useRef(0);
   const mapRef = useRef<MapboxMap | null>(null);
-  const [compassSlot, setCompassSlot] = useState<HTMLDivElement | null>(null);
+  const [readyMap, setReadyMap] = useState<MapboxMap | null>(null);
   const coarsePointer = useCoarsePointer();
   const suppressNextPick = useCallback(() => {
     skipMapClear.current = true;
@@ -394,7 +394,6 @@ export function RouteMapView({
       <MapCanvas dark={darkMap} satellite={satellite} className="h-full w-full">
         <BusScale />
         <TouchRotate />
-        <NorthCompass slot={compassSlot} />
         <MapFrame
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
@@ -410,7 +409,7 @@ export function RouteMapView({
             (selectedStop && resumeNonce ? { stop: selectedStop, nonce: resumeNonce } : null)
           }
         />
-        <BindMap mapRef={mapRef} />
+        <BindMap mapRef={mapRef} onReady={setReadyMap} />
         <MapBackgroundClick onClick={handleMapClick} />
         <FocusUser
           location={userLocation}
@@ -547,8 +546,8 @@ export function RouteMapView({
         />
       )}
 
-      <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[calc(var(--sheet-h,0px)+0.75rem)] z-[500] flex max-w-[16rem] flex-col items-end gap-2 transition-[bottom] duration-200 md:bottom-3 md:gap-1.5">
-        <div ref={setCompassSlot} className="empty:hidden" />
+      <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[max(calc(var(--sheet-h,0px)+0.75rem),calc(4.5rem+env(safe-area-inset-bottom)))] z-[500] flex w-max flex-col items-end gap-2 transition-[bottom] duration-200 md:bottom-3 md:gap-1.5">
+        <NorthCompass map={readyMap} />
         {locationError && (
           <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
             {locationError}
