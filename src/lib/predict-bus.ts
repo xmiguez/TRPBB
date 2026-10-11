@@ -7,12 +7,19 @@ const MAX_SPEED = 16;
 const STOP_SPEED = 1.5;
 const MAX_AGE_S = 52;
 const MAX_LEAD_M = 350;
-const EXTRA_LAG_S = 10;
+const EXTRA_LAG_S = 8;
 const OFF_PATH_M = 180;
 
-// Used by the trip planner to estimate how far a bus has advanced since its last fix.
-export const LEAD_SCALE = 0.87;
-export const MAX_LEAD_S = 75;
+/**
+ * Metres the map icon is placed ahead of a GPS fix: feed age plus the extra lag,
+ * at a steady `speed`, and never past `MAX_LEAD_M`.
+ */
+export function projectedLeadMeters(seenAt: string, now: number, speed: number) {
+  if (!(speed > 0)) return 0;
+  const age = leadAgeSeconds(seenAt, now);
+  if (!(age > 0)) return 0;
+  return Math.min(speed * age, MAX_LEAD_M);
+}
 
 export type PathIndex = {
   points: Coordinates[];
@@ -330,7 +337,7 @@ export function predictBus(
     };
   }
 
-  const lead = Math.min(speed * age, MAX_LEAD_M);
+  const lead = projectedLeadMeters(bus.seenAt, now, speed);
   if (lead < 8) return bus;
   const moved = moveByBearing(bus, bus.bearing, lead);
   return { ...bus, lat: moved.lat, lng: moved.lng };

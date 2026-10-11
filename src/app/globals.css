@@ -127,12 +127,10 @@
   }
   html {
     @apply font-sans;
-    /* Same hex as basemapLand() in map/helpers.ts. Safari tints the tab bar from this first paint. */
     background-color: #f2f2ea;
     height: 100%;
     height: 100dvh;
     min-height: 100dvh;
-    min-height: -webkit-fill-available;
     overflow: hidden;
     overscroll-behavior: none;
     text-size-adjust: 100%;
@@ -140,33 +138,19 @@
   }
   body {
     @apply text-foreground;
-    background-color: #f2f2ea;
     position: fixed;
     inset: 0;
     width: 100%;
     height: 100%;
     height: 100dvh;
-    min-height: 100dvh;
-    min-height: -webkit-fill-available;
+    margin: 0;
     overflow: hidden;
     overscroll-behavior: none;
+    background-color: #f2f2ea;
   }
   html.dark,
   html.dark body {
     background-color: #0e0e0e;
-  }
-}
-
-@media (min-width: 768px) {
-  html {
-    height: 100lvh;
-    min-height: 100lvh;
-  }
-  body {
-    position: relative;
-    inset: auto;
-    height: 100lvh;
-    min-height: 100lvh;
   }
 }
 
@@ -200,46 +184,18 @@ textarea::-webkit-credentials-auto-fill-button {
   opacity: 0;
 }
 
-/* iPhone Safari ignores a full-screen fixed layer. It samples a short fixed bar
-   at the screen edge and paints that color into the browser chrome. */
-.trpbb-safari-edge {
-  position: fixed;
-  right: 0;
-  left: 0;
-  z-index: 5;
-  height: 12px;
-  background: var(--map-land, #f2f2ea);
-  pointer-events: auto;
-}
-.trpbb-safari-edge-top {
-  top: 0;
-}
-.trpbb-safari-edge-bottom {
-  bottom: 0;
-}
-.dark .trpbb-safari-edge {
-  background: var(--map-land, #0e0e0e);
-}
-
 .trpbb-map,
 .mapboxgl-map,
 .trpbb-map .mapboxgl-canvas-container,
 .trpbb-map canvas.mapboxgl-canvas {
   z-index: 0;
   font-family: inherit;
-  background: #f2f2ea;
+  background: transparent;
   /* A long press marks a point; the browser's own text selection, magnifier and
      link/image callout must not open on top of it. */
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-}
-
-.dark .trpbb-map,
-.dark .mapboxgl-map,
-.dark .trpbb-map .mapboxgl-canvas-container,
-.dark .trpbb-map canvas.mapboxgl-canvas {
-  background: #0e0e0e;
 }
 
 .trpbb-popup .mapboxgl-popup-content,
@@ -257,15 +213,10 @@ textarea::-webkit-credentials-auto-fill-button {
   border-top-color: var(--popover);
 }
 
-.mapboxgl-marker {
-  contain: layout style;
-}
-
 .live-bus-icon {
   background: transparent;
   border: none;
   cursor: pointer;
-  contain: layout style;
 }
 
 .trpbb-map .mapboxgl-ctrl-bottom-left,

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Map as MapboxMap, MapMouseEvent } from "mapbox-gl";
 import {
   boundsOf,
@@ -15,6 +16,7 @@ import {
   visibleFitPadding,
 } from "@/components/transit/map/helpers";
 import { applyMarkerScale } from "@/components/transit/map/html-markers";
+import { useCoarsePointer } from "@/components/transit/map/hooks";
 import { useMap } from "@/components/transit/map/map-context";
 import type { UserLocation } from "@/components/transit/map/types";
 import type { Coordinates } from "@/lib/types";
@@ -106,6 +108,77 @@ export function BusScale() {
   return null;
 }
 
+/** Two-finger rotate on touch screens. Mouse drag keeps north up. */
+export function TouchRotate() {
+  const map = useMap();
+  const coarse = useCoarsePointer();
+
+  useEffect(() => {
+    const gestures = map.touchZoomRotate;
+    if (coarse) gestures.enableRotation();
+    else {
+      gestures.disableRotation();
+      if (Math.abs(map.getBearing()) > 0.5) map.easeTo({ bearing: 0, duration: 250 });
+    }
+    return () => {
+      gestures.disableRotation();
+    };
+  }, [coarse, map]);
+
+  return null;
+}
+
+/** North stays aimed at geographic north. A tap returns the map to north-up. */
+export function NorthCompass({ slot }: { slot: HTMLElement | null }) {
+  const map = useMap();
+  const coarse = useCoarsePointer();
+  const [bearing, setBearing] = useState(() => map.getBearing());
+
+  useEffect(() => {
+    const sync = () => setBearing(map.getBearing());
+    sync();
+    map.on("rotate", sync);
+    return () => {
+      map.off("rotate", sync);
+    };
+  }, [map]);
+
+  if (!slot || (!coarse && Math.abs(bearing) < 0.5)) return null;
+
+  return createPortal(
+    <button
+      type="button"
+      aria-label={Math.abs(bearing) < 0.5 ? "Norte arriba" : "Volver al norte"}
+      onClick={() => {
+        if (Math.abs(map.getBearing()) < 0.5) return;
+        map.easeTo({ bearing: 0, duration: 450 });
+      }}
+      className="grid size-10 place-items-center rounded-full bg-[#1c1c1e] shadow-[0_1px_4px_rgba(15,23,42,0.35)] ring-2 ring-white md:size-8"
+    >
+      <span className="block size-full" style={{ transform: `rotate(${-bearing}deg)` }}>
+        <svg viewBox="0 0 40 40" className="size-full" aria-hidden>
+          <circle cx="20" cy="20" r="18" fill="#1c1c1e" />
+          <path d="M20 5.2v2.6M20 32.2v2.6M5.2 20h2.6M32.2 20h2.6" stroke="rgba(255,255,255,0.5)" strokeWidth="1.15" strokeLinecap="round" />
+          <path d="M20 20.4 16.9 28.2 20 25.5 23.1 28.2Z" fill="#e4e4e7" />
+          <path d="M20 19.4 16.6 13.6 20 12.2 23.4 13.6Z" fill="#ef4444" />
+          <text
+            x="20"
+            y="10.6"
+            textAnchor="middle"
+            fill="#fff"
+            fontSize="8"
+            fontWeight="700"
+            fontFamily="ui-sans-serif, system-ui, sans-serif"
+          >
+            N
+          </text>
+        </svg>
+      </span>
+    </button>,
+    slot
+  );
+}
+
 export function MapFrame({
   positions,
   cameraToken,
@@ -146,9 +219,11 @@ export function MapFrame({
     };
     map.on("dragstart", mark);
     map.on("zoomstart", mark);
+    map.on("rotatestart", mark);
     return () => {
       map.off("dragstart", mark);
       map.off("zoomstart", mark);
+      map.off("rotatestart", mark);
     };
   }, [map]);
 
@@ -172,6 +247,7 @@ export function MapFrame({
         padding: visibleFitPadding(mapSize(map), insets),
         maxZoom: 16,
         duration: 500,
+        bearing: map.getBearing(),
       });
     },
     [map]

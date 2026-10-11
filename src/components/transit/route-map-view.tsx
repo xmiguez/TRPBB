@@ -18,6 +18,8 @@ import {
   MapBackgroundClick,
   MapCursor,
   MapFrame,
+  NorthCompass,
+  TouchRotate,
 } from "@/components/transit/map/map-controls";
 import { MemoRouteLine } from "@/components/transit/map/route-line";
 import type { UserLocation } from "@/components/transit/map/types";
@@ -187,6 +189,7 @@ export function RouteMapView({
   const skipMapClear = useRef(false);
   const ignorePickUntil = useRef(0);
   const mapRef = useRef<MapboxMap | null>(null);
+  const [compassSlot, setCompassSlot] = useState<HTMLDivElement | null>(null);
   const coarsePointer = useCoarsePointer();
   const suppressNextPick = useCallback(() => {
     skipMapClear.current = true;
@@ -386,10 +389,12 @@ export function RouteMapView({
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#f2f2ea] dark:bg-[#0e0e0e]"
+      className="relative h-full w-full overflow-hidden"
     >
       <MapCanvas dark={darkMap} satellite={satellite} className="h-full w-full">
         <BusScale />
+        <TouchRotate />
+        <NorthCompass slot={compassSlot} />
         <MapFrame
           positions={tripFit.length ? tripFit : positions}
           cameraToken={cameraToken}
@@ -543,6 +548,7 @@ export function RouteMapView({
       )}
 
       <div className="absolute right-[max(0.75rem,env(safe-area-inset-right))] bottom-[calc(var(--sheet-h,0px)+0.75rem)] z-[500] flex max-w-[16rem] flex-col items-end gap-2 transition-[bottom] duration-200 md:bottom-3 md:gap-1.5">
+        <div ref={setCompassSlot} className="empty:hidden" />
         {locationError && (
           <p className="rounded-md border border-border/70 bg-background/95 px-2.5 py-1.5 text-right text-[11px] leading-snug text-foreground shadow-sm">
             {locationError}

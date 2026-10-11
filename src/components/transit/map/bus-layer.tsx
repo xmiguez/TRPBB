@@ -8,6 +8,7 @@ import { createBusGlider, startBusGlider } from "@/components/transit/map/bus-gl
 import { latLngForVisibleView, lngLatDistance, mapHasStyle, readableRouteColor } from "@/components/transit/map/helpers";
 import { isUserZooming, trackHtmlMarker } from "@/components/transit/map/html-markers";
 import { useViewport } from "@/components/transit/map/hooks";
+import { FleetSymbolLayer } from "@/components/transit/map/fleet-layer";
 import { useMap } from "@/components/transit/map/map-context";
 import { serviceIdOf } from "@/lib/fleet-history";
 import type { PredictedBus } from "@/lib/predict-bus";
@@ -63,6 +64,7 @@ export function LiveBusLayer({
     );
   }, [buses, fleetMode, focusPlate, labelWithLine, variantDirection]);
   const serviceIds = useMemo(() => {
+    if (fleetMode) return [];
     const ids = new Set<string>();
     if (variant) ids.add(variant.id);
     for (const bus of routedBuses) {
@@ -70,7 +72,7 @@ export function LiveBusLayer({
       if (id) ids.add(id);
     }
     return [...ids];
-  }, [routedBuses, variant]);
+  }, [fleetMode, routedBuses, variant]);
   const profiles = useSpeedProfiles(serviceIds);
   const predictedBuses = usePredictedBuses(routedBuses, line, variant, profiles);
   const view = useViewport(map, zoomingRef);
@@ -86,6 +88,19 @@ export function LiveBusLayer({
           ),
     [focusPlate, predictedBuses, view]
   );
+
+  if (fleetMode) {
+    return (
+      <FleetSymbolLayer
+        buses={predictedBuses}
+        color={color}
+        dark={dark}
+        picking={picking}
+        onOpen={onOpen}
+        onPlanFrom={onPlanFrom}
+      />
+    );
+  }
 
   return (
     <>
@@ -335,7 +350,10 @@ function FocusBus({
     const introduced = locked.current !== key;
     if (introduced) tracking.current = true;
     if (!tracking.current) return;
-    if (map.isZooming() || (map.isMoving() && !programmatic.current)) return;
+    // A route fit is often still running when follow starts. Stop it, or this
+    // frame bails on isMoving and the camera stays on the whole line.
+    if (introduced && (map.isMoving() || map.isZooming())) map.stop();
+    else if (map.isZooming() || (map.isMoving() && !programmatic.current)) return;
 
     const sheetChanged = sheet.current !== sheetKey;
     const zoom = introduced ? Math.max(map.getZoom(), FOLLOW_ZOOM) : map.getZoom();

@@ -25,10 +25,9 @@ export function applyMarkerScale(map: MapboxMap) {
   write("--pin-letter-scale", Math.min(1, Math.max(0.75, k)));
 }
 
-/** Mapbox repositions every HTML marker on each zoom frame; detach them until it ends. */
+/** Glide and icon rewrites wait out a user zoom; the marker itself stays on the map. */
 export function trackHtmlMarker(marker: Marker) {
   tracked.add(marker);
-  if (paused) marker.remove();
   return () => {
     tracked.delete(marker);
   };
@@ -41,23 +40,25 @@ export function bindHtmlMarkerZoomPause(map: MapboxMap) {
   const pause = (event: { type: "zoomstart"; target: MapboxMap }) => {
     const originalEvent =
       "originalEvent" in event ? (event as { originalEvent?: Event }).originalEvent : undefined;
-    // flyTo/easeTo have no originalEvent; keep markers on programmatic camera moves.
-    if (!originalEvent || paused) return;
+    // flyTo/easeTo have no originalEvent; those camera moves keep the glide running.
+    if (!originalEvent) return;
     paused = true;
-    for (const marker of tracked) marker.remove();
+  };
+  const resumeScale = () => {
+    if (mapHasStyle(map)) applyMarkerScale(map);
   };
   const resume = () => {
     if (!paused) return;
     paused = false;
-    if (!mapHasStyle(map)) return;
-    applyMarkerScale(map);
-    for (const marker of tracked) marker.addTo(map);
+    resumeScale();
   };
 
   map.on("zoomstart", pause);
+  map.on("zoom", resumeScale);
   map.on("zoomend", resume);
   return () => {
     map.off("zoomstart", pause);
+    map.off("zoom", resumeScale);
     map.off("zoomend", resume);
     if (mapRef === map) {
       mapRef = null;

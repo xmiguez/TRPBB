@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Flag, X } from "lucide-react";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import type { MapStop } from "@/lib/map-stops";
+import { operatorForLine } from "@/lib/operators";
 import { stationPassages, trainStationName } from "@/lib/scheduled-trains";
 import { arrivalsAtStop, formatEta } from "@/lib/stop-eta";
 import { useStopBuses, type StopBuses } from "@/lib/use-stop-buses";
@@ -186,8 +187,13 @@ function BusStopPanel({ stop, onClose, onSelectLine, live: liveProp }: StopPanel
                     >
                       {line.code}
                     </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {line.direction === "I" ? "Ida" : "Vuelta"} · {line.headsign}
+                    <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                        {line.direction === "I" ? "Ida" : "Vuelta"} · {line.headsign}
+                      </span>
+                      <span className="max-w-[46%] shrink-0 truncate text-[10px] leading-none text-muted-foreground/55">
+                        {operatorForLine(line.code)}
+                      </span>
                     </span>
                   </button>
                   <span className="flex flex-wrap gap-1">

@@ -462,16 +462,18 @@ export function TransitShell() {
   };
 
   return (
-    <div
-      className="relative h-full overflow-hidden text-foreground max-md:fixed max-md:inset-0"
-      style={sheetVars}
-    >
+    <div className="fixed inset-0 overflow-hidden text-foreground" style={sheetVars}>
       <div ref={mapRef} className="absolute inset-0 z-0 overflow-hidden">
         <RouteMap
           line={mapLine}
           variant={mapVariant}
           extraServiceIds={extraServiceIds}
-          showContextStops={!(activeTrip && (guided || mode === "plan")) || Boolean(pickTarget)}
+          showContextStops={
+            !(
+              (activeTrip && (guided || mode === "plan")) ||
+              Boolean(guided ? trackedPlate : focusedPlate)
+            ) || Boolean(pickTarget)
+          }
           buses={visibleBuses}
           tripPaths={tripPaths}
           tripPins={tripPins}
@@ -539,8 +541,6 @@ export function TransitShell() {
         />
       </div>
 
-      <div aria-hidden className="trpbb-safari-edge trpbb-safari-edge-top md:hidden" />
-      <div aria-hidden className="trpbb-safari-edge trpbb-safari-edge-bottom md:hidden" />
       <div className="pointer-events-none fixed inset-0 z-10">
       {!panelOpen && !guided && (
         <button

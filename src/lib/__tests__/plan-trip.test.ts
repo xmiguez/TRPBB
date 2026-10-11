@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAP_STOPS, stopsForService } from "@/lib/map-stops";
-import { locateOnPath, metersBetween, pointAlongPath } from "@/lib/predict-bus";
+import { locateOnPath, metersBetween, pointAlongPath, predictBus } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
 import { BUS_LINES } from "@/lib/routes";
 import {
@@ -34,6 +34,27 @@ describe("busEtaSeconds", () => {
 
   it("never goes negative", () => {
     expect(busEtaSeconds(10, new Date(now - 120_000).toISOString(), now)).toBe(0);
+  });
+
+  it("subtracts the same lead the map icon uses", () => {
+    const seenAt = new Date(now - 20_000).toISOString();
+    const speed = 8;
+    const remaining = 1500;
+    const raw = { lat: -36.8, lng: -73.09, bearing: 90 };
+    const predicted = predictBus(
+      {
+        plate: "ABCD12",
+        ...raw,
+        direction: "I",
+        seenAt,
+      },
+      null,
+      { plate: "ABCD12", seenAt, speed, ...raw },
+      now
+    );
+    const lead = metersBetween(raw, predicted);
+    const eta = busEtaSeconds(remaining, seenAt, now, speed);
+    expect(remaining - eta * speed).toBeCloseTo(lead, 0);
   });
 });
 

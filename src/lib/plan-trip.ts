@@ -1,7 +1,7 @@
 import type { Coordinates } from "@/lib/types";
 import { plannerBase, type PlannerService, type StopTuple } from "@/lib/planner-data";
 import { approachSpeed, travelSeconds, type SpeedProfile } from "@/lib/learned-speed";
-import { LEAD_SCALE, locateOnPath, MAX_LEAD_S, slicePathBetween } from "@/lib/predict-bus";
+import { locateOnPath, projectedLeadMeters, slicePathBetween } from "@/lib/predict-bus";
 import { pathIndexForService } from "@/lib/service-paths";
 import { serviceStatusOf } from "@/lib/service-hours";
 import {
@@ -456,9 +456,10 @@ export function busEtaSeconds(
   now = Date.now(),
   speed = BUS_MPS
 ) {
-  const seen = seenAt ? Date.parse(seenAt) : Number.NaN;
-  const age = Number.isFinite(seen) ? Math.max(0, (now - seen) / 1000) : 0;
-  const lead = speed * LEAD_SCALE * Math.min(age, MAX_LEAD_S);
+  if (!seenAt || !Number.isFinite(Date.parse(seenAt))) {
+    return Math.max(0, remainingMeters / speed);
+  }
+  const lead = projectedLeadMeters(seenAt, now, speed);
   return Math.max(0, (remainingMeters - lead) / speed);
 }
 
