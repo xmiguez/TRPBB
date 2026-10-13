@@ -29,12 +29,17 @@ const TONE: Record<Guidance["tone"], string> = {
   alert: "text-rose-700 dark:text-rose-400",
 };
 
-function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | null) {
+function useGuide(
+  { plan, destination, times }: GuidedTrip,
+  vehicle: LiveBus | null,
+  userFix: GuideFix | null
+) {
   const [progress, setProgress] = useState<GuideState>(() => initialGuideState(plan));
-  const [fix, setFix] = useState<GuideFix | null>(null);
+  const [fix, setFix] = useState<GuideFix | null>(userFix);
   const now = useNow(5_000);
   const progressRef = useRef(progress);
   progressRef.current = progress;
+  const locateOnUser = userFix != null;
 
   useEffect(() => {
     if (!navigator.geolocation) return;
@@ -86,6 +91,15 @@ function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | n
   }, [destination, plan]);
 
   useEffect(() => {
+    if (!userFix) return;
+    setFix(userFix);
+    const moved = advanceGuide(progressRef.current, plan, destination, userFix);
+    if (moved === progressRef.current) return;
+    progressRef.current = moved;
+    setProgress(moved);
+  }, [destination, plan, userFix]);
+
+  useEffect(() => {
     setProgress((current) => {
       const moved = advanceCommittedTrain(current, plan, times, now);
       if (moved === current) return current;
@@ -95,7 +109,7 @@ function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | n
   }, [now, plan, times]);
 
   useEffect(() => {
-    if (!vehicle) return;
+    if (locateOnUser || !vehicle) return;
     const fromVehicle: GuideFix = { lat: vehicle.lat, lng: vehicle.lng, accuracy: 20 };
     setProgress((current) => {
       const riding = current.phase === "riding";
@@ -105,33 +119,37 @@ function useGuide({ plan, destination, times }: GuidedTrip, vehicle: LiveBus | n
       progressRef.current = moved;
       return moved;
     });
-  }, [destination, plan, vehicle]);
+  }, [destination, locateOnUser, plan, vehicle]);
 
-  return { progress, fix, now };
+  return { progress, fix, now, locateOnUser };
 }
 
 export function TripGuide({
   guided,
   vehicle,
+  userFix = null,
   compact,
   onStop,
   onExpand,
 }: {
   guided: GuidedTrip;
   vehicle: LiveBus | null;
+  /** Phone fix from the map button. While set, the ride follows this point instead of the vehicle. */
+  userFix?: GuideFix | null;
   compact: boolean;
   onStop: () => void;
   onExpand: () => void;
 }) {
   const { plan, destination, times } = guided;
-  const { progress, fix, now } = useGuide(guided, vehicle);
+  const { progress, fix, now, locateOnUser } = useGuide(guided, vehicle, userFix);
+  const here = userFix ?? fix;
   const guidance = useMemo(
-    () => describeGuide(progress, plan, destination, fix, times, now, vehicle),
-    [destination, fix, now, plan, progress, times, vehicle]
+    () => describeGuide(progress, plan, destination, here, times, now, vehicle, locateOnUser),
+    [destination, here, locateOnUser, now, plan, progress, times, vehicle]
   );
   const stops = useMemo(
-    () => ridingProgress(progress, plan, fix, vehicle, now),
-    [fix, now, plan, progress, vehicle]
+    () => ridingProgress(progress, plan, here, vehicle, now, locateOnUser),
+    [here, locateOnUser, now, plan, progress, vehicle]
   );
   const steps = useMemo(
     () => guideSteps(progress, plan, destination, stops),

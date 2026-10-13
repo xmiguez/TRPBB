@@ -50,6 +50,8 @@ type TripPlannerProps = {
   onStart?: (plan: TripPlan, destination: TripPlace, times: PlanTimes | null) => void;
   onClose?: () => void;
   vehicles?: LiveBus[];
+  /** Phone position while the map locate button is on. Ride progress follows it. */
+  traveller?: LiveBus | null;
   locatingOrigin?: boolean;
 };
 
@@ -66,6 +68,7 @@ export function TripPlanner({
   onStart,
   onClose,
   vehicles = [],
+  traveller = null,
   locatingOrigin = false,
 }: TripPlannerProps) {
   const [locating, setLocating] = useState(false);
@@ -78,7 +81,7 @@ export function TripPlanner({
     () => (origin && destination ? planTrips(origin, destination) : []),
     [origin, destination]
   );
-  const arrivals = useApproachingBuses(plans);
+  const arrivals = useApproachingBuses(plans, traveller);
   const timings = useMemo(() => {
     const next: Record<string, PlanTimes> = {};
     for (const plan of plans) {
@@ -330,6 +333,7 @@ export function TripPlanner({
               selectedId={selectedId}
               timings={timings}
               vehicles={vehicles}
+              traveller={traveller}
               onSelect={(plan, focusMap) => {
                 followNearest.current = false;
                 onSelect(plan, focusMap);
@@ -341,6 +345,7 @@ export function TripPlanner({
               selectedId={selectedId}
               timings={timings}
               vehicles={vehicles}
+              traveller={traveller}
               onSelect={(plan, focusMap) => {
                 followNearest.current = false;
                 onSelect(plan, focusMap);
@@ -388,12 +393,14 @@ function PlanList({
   selectedId,
   timings,
   vehicles,
+  traveller = null,
   onSelect,
 }: {
   plans: TripPlan[];
   selectedId: string | null;
   timings: Record<string, PlanTimes>;
   vehicles: LiveBus[];
+  traveller?: LiveBus | null;
   onSelect: (plan: TripPlan, focusMap?: boolean) => void;
 }) {
   return (
@@ -414,10 +421,10 @@ function PlanList({
                 plan={plan}
                 arrival={timings[plan.id]}
                 expanded={selected}
-                bus={planBus(plan, vehicles)}
-              />
-            </button>
-          </li>
+              bus={(plan.boarded ? traveller : null) ?? planBus(plan, vehicles)}
+            />
+          </button>
+        </li>
         );
       })}
     </ul>
@@ -429,12 +436,14 @@ function PlanCarousel({
   selectedId,
   timings,
   vehicles,
+  traveller = null,
   onSelect,
 }: {
   plans: TripPlan[];
   selectedId: string | null;
   timings: Record<string, PlanTimes>;
   vehicles: LiveBus[];
+  traveller?: LiveBus | null;
   onSelect: (plan: TripPlan, focusMap?: boolean) => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -503,7 +512,7 @@ function PlanCarousel({
               plan={plan}
               arrival={timings[plan.id]}
               expanded
-              bus={planBus(plan, vehicles)}
+              bus={(plan.boarded ? traveller : null) ?? planBus(plan, vehicles)}
             />
           </div>
         </article>
@@ -764,7 +773,7 @@ function approachingBuses(buses: LiveBus[], serviceId: string, boardIndex: numbe
   return approaching;
 }
 
-function useApproachingBuses(plans: TripPlan[]) {
+function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
   const [byPlan, setByPlan] = useState<Record<string, PlanTimes>>({});
   const [ready, setReady] = useState(false);
   const key = plans
@@ -775,6 +784,7 @@ function useApproachingBuses(plans: TripPlan[]) {
     )
     .join("|");
   const plansRef = useLatest(plans);
+  const travellerRef = useLatest(traveller);
 
   useEffect(() => {
     const current = plansRef.current;
@@ -832,13 +842,16 @@ function useApproachingBuses(plans: TripPlan[]) {
         const second = plan.legs[1];
         if (!first) continue;
         const fleet = buses.get(first.serviceId) ?? [];
+        const phone = travellerRef.current
+          ? liveRideProgress(plan, travellerRef.current, now, speeds[first.serviceId])
+          : null;
         const vehicle =
-          plan.boarded && first.mode !== "train"
+          !phone && plan.boarded && first.mode !== "train"
             ? (fleet.find((item) => item.plate === plan.boarded?.plate) ?? null)
             : null;
-        const live = vehicle
-          ? liveRideProgress(plan, vehicle, now, speeds[first.serviceId])
-          : null;
+        const live =
+          phone ??
+          (vehicle ? liveRideProgress(plan, vehicle, now, speeds[first.serviceId]) : null);
         const timed =
           plan.boarded && live
             ? {
@@ -873,7 +886,7 @@ function useApproachingBuses(plans: TripPlan[]) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [key, plansRef]);
+  }, [key, plansRef, travellerRef]);
 
   return { byPlan, ready };
 }

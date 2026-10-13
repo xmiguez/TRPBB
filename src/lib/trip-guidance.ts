@@ -118,15 +118,24 @@ function rideProgress(leg: TripLeg, fix: GuideFix) {
   return located.dist <= ON_PATH_M && located.along >= RIDE_START_M;
 }
 
-function probeFromFix(leg: TripLeg, fix: GuideFix, now: number): LiveBus {
+/** A phone fix posed as a vehicle, so route progress can be measured from the traveller. */
+export function travellerProbe(
+  fix: { lat: number; lng: number },
+  serviceId?: string | null,
+  now = Date.now()
+): LiveBus {
   return {
     plate: "yo",
     lat: fix.lat,
     lng: fix.lng,
     bearing: 0,
     seenAt: new Date(now).toISOString(),
-    direction: leg.serviceId.endsWith("-R") ? "R" : "I",
+    direction: serviceId?.endsWith("-R") ? "R" : "I",
   };
+}
+
+function probeFromFix(leg: TripLeg, fix: GuideFix, now: number): LiveBus {
+  return travellerProbe(fix, leg.serviceId, now);
 }
 
 /** Stop-by-stop progress of the current ride, preferring the live vehicle. */
@@ -135,12 +144,17 @@ export function ridingProgress(
   plan: TripPlan,
   fix: GuideFix | null,
   vehicle: LiveBus | null,
-  now: number
+  now: number,
+  locateOnUser = false
 ): StopProgress[] | null {
   if (state.phase !== "riding" && state.phase !== "waiting") return null;
   const leg = plan.legs[state.legIndex];
   if (!leg) return null;
-  const probe = vehicle ?? (fix ? probeFromFix(leg, fix, now) : null);
+  const probe = locateOnUser
+    ? fix
+      ? probeFromFix(leg, fix, now)
+      : null
+    : (vehicle ?? (fix ? probeFromFix(leg, fix, now) : null));
   return liveLegProgress(leg, probe, now);
 }
 
@@ -205,12 +219,13 @@ export function describeGuide(
   fix: GuideFix | null,
   times: PlanTimes | null,
   now: number,
-  vehicle: LiveBus | null = null
+  vehicle: LiveBus | null = null,
+  locateOnUser = false
 ): Guidance {
   const leg = plan.legs[state.legIndex];
   const train = leg?.mode === "train";
   const vehicleWord = train ? "tren" : "micro";
-  const ridingFix = vehicle ? { lat: vehicle.lat, lng: vehicle.lng } : fix;
+  const ridingFix = !locateOnUser && vehicle ? { lat: vehicle.lat, lng: vehicle.lng } : fix;
   const boardMeters = fix ? metersBetween(fix, leg.board) : plan.boardWalk;
   const phase =
     state.phase === "toBoard" && boardMeters <= BOARD_RADIUS_M ? "waiting" : state.phase;
@@ -258,7 +273,7 @@ export function describeGuide(
   }
 
   if (phase === "riding") {
-    const progress = ridingProgress(state, plan, fix, vehicle, now);
+    const progress = ridingProgress(state, plan, fix, vehicle, now, locateOnUser);
     const stops = liveLegStops(leg);
     const next = nextStopOf(progress ?? undefined);
     const nextName = next ? stops.find((stop) => stop.id === next.stopId)?.name : null;

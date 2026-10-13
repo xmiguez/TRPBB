@@ -185,7 +185,8 @@ export function RouteMapView({
   }
   // One camera owner at a time: a bus focus, a stop request or a new route frame
   // takes the camera from GPS following until the user asks for it back.
-  const cameraClaim = `${focusPlate ?? ""}|${cameraToken}|${stopRequest?.nonce ?? 0}`;
+  // A guided trip's plate changes on its own, so it must not steal an active GPS follow.
+  const cameraClaim = `${freezeView ? "" : (focusPlate ?? "")}|${cameraToken}|${stopRequest?.nonce ?? 0}`;
   const [seenClaim, setSeenClaim] = useState(cameraClaim);
   if (cameraClaim !== seenClaim) {
     setSeenClaim(cameraClaim);
@@ -206,8 +207,12 @@ export function RouteMapView({
   const followKey = `${busFocusToken}:${focusPlate ?? ""}`;
   if (busOnMap) followedKey.current = followKey;
   // A missed GPS fix must not drop the lock and reframe the whole route.
+  const gpsFollow = tracking && followUser;
   const followBus =
-    Boolean(focusPlate) && !freezeView && (busOnMap || followedKey.current === followKey);
+    Boolean(focusPlate) &&
+    !freezeView &&
+    !gpsFollow &&
+    (busOnMap || followedKey.current === followKey);
 
   useEffect(() => {
     if (!pickGuard) return;
@@ -452,7 +457,7 @@ export function RouteMapView({
           dark={darkMap || satellite}
           focusPlate={focusPlate}
           focusToken={busFocusToken}
-          trackFocus={Boolean(focusPlate) && !freezeView}
+          trackFocus={Boolean(focusPlate) && !freezeView && !gpsFollow}
           sheetKey={sheetKey}
           picking={Boolean(pickTarget)}
           onOpen={openBusRoute}

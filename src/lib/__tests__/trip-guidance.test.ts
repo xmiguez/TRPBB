@@ -217,6 +217,23 @@ describe("live guide stops", () => {
     expect(guidance.detail).toMatch(/ya pasó/);
   });
 
+  it("follows the phone instead of the vehicle when geolocation is on", () => {
+    expect(boarded).toBeTruthy();
+    const earlyBus = busAt(stops[2], "MOVE01");
+    const later = Math.min(8, destIndex - 1);
+    const phone = { lat: stops[later].lat, lng: stops[later].lng, accuracy: 12 };
+    const fromBus = ridingProgress(riding, boarded, phone, earlyBus, now, false);
+    const fromPhone = ridingProgress(riding, boarded, phone, earlyBus, now, true);
+    expect(fromBus && fromPhone).toBeTruthy();
+    const busDone = guideSteps(riding, boarded, dest, fromBus).filter((step) => step.status === "done").length;
+    const phoneDone = guideSteps(riding, boarded, dest, fromPhone).filter((step) => step.status === "done").length;
+    expect(phoneDone).toBeGreaterThan(busDone);
+    const guidance = describeGuide(riding, boarded, dest, phone, null, now, earlyBus, true);
+    expect(guidance.detail).not.toBe(
+      describeGuide(riding, boarded, dest, phone, null, now, earlyBus, false).detail
+    );
+  });
+
   it("ticks checklist stops as the bus advances", () => {
     expect(boarded).toBeTruthy();
     const earlyBus = busAt(stops[2], "MOVE01");

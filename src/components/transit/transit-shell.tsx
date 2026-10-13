@@ -30,6 +30,7 @@ import { metersBetween, slicePathBetween } from "@/lib/predict-bus";
 import { BUS_LINES, hasLiveFeed, searchLines } from "@/lib/routes";
 import { pathIndexForService } from "@/lib/service-paths";
 import { liveRideProgress } from "@/lib/stop-eta";
+import { travellerProbe } from "@/lib/trip-guidance";
 import { looksLikePlate, matchLivePlates } from "@/lib/search-plates";
 import { readTripFromSearch, tripUrl } from "@/lib/trip-url";
 import { useAllLiveBuses, useLiveBuses } from "@/lib/use-live-buses";
@@ -130,6 +131,7 @@ export function TransitShell() {
   const originRef = useRef(origin);
   originRef.current = origin;
   const lastFixRef = useRef<Fix | null>(null);
+  const [userFix, setUserFix] = useState<UserLocation | null>(null);
   const gpsOriginSeq = useRef(0);
   const [locatingOrigin, setLocatingOrigin] = useState(false);
 
@@ -226,8 +228,17 @@ export function TransitShell() {
     : null;
   const rideServiceId = activeTrip?.legs[0]?.serviceId;
   const rideProfiles = useSpeedProfiles(rideServiceId ? [rideServiceId] : []);
+  const planOnMap = Boolean(activeTrip) && (Boolean(guided) || mode === "plan");
+  const locateOnUser = planOnMap && userFix != null;
+  const userProbe = useMemo(
+    () => (locateOnUser && userFix ? travellerProbe(userFix, rideServiceId) : null),
+    [locateOnUser, rideServiceId, userFix]
+  );
+  // With the locate button on, the remaining ride is measured from the phone.
+  // Off the route, that yields nothing and the planned line stays whole.
+  const rideSubject = locateOnUser ? userProbe : trackedVehicle;
   const rideLive = activeTrip
-    ? liveRideProgress(activeTrip, trackedVehicle, Date.now(), rideServiceId ? rideProfiles[rideServiceId] : undefined)
+    ? liveRideProgress(activeTrip, rideSubject, Date.now(), rideServiceId ? rideProfiles[rideServiceId] : undefined)
     : null;
   const extraServiceIds = useMemo(
     () =>
@@ -240,7 +251,7 @@ export function TransitShell() {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
     return [
       ...activeTrip.legs.map((leg, index) => {
-        if (index === 0 && trackedVehicle && rideLive && !rideLive.atAlight) {
+        if (index === 0 && rideSubject && rideLive && !rideLive.atAlight) {
           const shape = pathIndexForService(leg.serviceId);
           const points = shape
             ? slicePathBetween(shape, rideLive.here, leg.alight)
@@ -251,7 +262,7 @@ export function TransitShell() {
       }),
       ...walkRoutes.map((route) => ({ color: WALK_COLOR, points: route.points, walk: true })),
     ];
-  }, [activeTrip, guided, mode, rideLive, trackedVehicle, walkRoutes]);
+  }, [activeTrip, guided, mode, rideLive, rideSubject, walkRoutes]);
   const walkChips = useMemo(
     () =>
       walkRoutes
@@ -274,7 +285,7 @@ export function TransitShell() {
       const first = activeTrip.legs[0];
       const last = activeTrip.legs[activeTrip.legs.length - 1];
       const board = first.board;
-      const riding = Boolean(activeTrip.boarded);
+      const riding = Boolean(activeTrip.boarded) || Boolean(locateOnUser && rideLive);
       // The letter A is the trip start. Keep it there; the live vehicle must not drag it along the route.
       const nextStop = riding ? (rideLive?.next ?? board) : board;
       const startAtBoard = close(origin, board);
@@ -336,7 +347,7 @@ export function TransitShell() {
       });
     }
     return pins.filter((pin) => Number.isFinite(pin.lat) && Number.isFinite(pin.lng));
-  }, [activeDestination, activeTrip, guided, mode, origin, rideLive, walkChips]);
+  }, [activeDestination, activeTrip, guided, locateOnUser, mode, origin, rideLive, walkChips]);
 
   const peeking = isMobile && !sheetOpen;
   const guideShown = guided !== null;
@@ -349,9 +360,11 @@ export function TransitShell() {
               kind: "trip",
               plan: trip,
               times: tripTimes,
-              bus: (trip.boarded?.plate ?? tripTimes?.plate)
-                ? (liveBuses.find((item) => item.plate === (trip.boarded?.plate ?? tripTimes?.plate)) ?? null)
-                : null,
+              bus:
+                userProbe ??
+                ((trip.boarded?.plate ?? tripTimes?.plate)
+                  ? (liveBuses.find((item) => item.plate === (trip.boarded?.plate ?? tripTimes?.plate)) ?? null)
+                  : null),
             } as const)
           : null
           : selectedLine && selectedVariant
@@ -520,6 +533,7 @@ export function TransitShell() {
           freezeView={Boolean(guided)}
           onUserLocation={(location) => {
             if (location) lastFixRef.current = mergeFix(lastFixRef.current, location);
+            setUserFix(location);
           }}
           onPickPlace={(place) => {
             if (guided) return;
@@ -600,6 +614,7 @@ export function TransitShell() {
               key={guided.plan.id}
               guided={guided}
               vehicle={guideVehicle}
+              userFix={locateOnUser ? userFix : null}
               compact
               onStop={stopGuide}
               onExpand={() => setPanelOpen(true)}
@@ -715,6 +730,7 @@ export function TransitShell() {
             key={guided.plan.id}
             guided={guided}
             vehicle={guideVehicle}
+            userFix={locateOnUser ? userFix : null}
             compact={false}
             onStop={stopGuide}
             onExpand={() => setPanelOpen(true)}
@@ -760,6 +776,7 @@ export function TransitShell() {
                 setTripTimes(times);
               }}
               vehicles={liveBuses}
+              traveller={userProbe}
               onClose={() => {
                 gpsOriginSeq.current += 1;
                 setLocatingOrigin(false);
