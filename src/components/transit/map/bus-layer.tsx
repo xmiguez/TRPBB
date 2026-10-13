@@ -4,7 +4,13 @@ import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "reac
 import { createPortal } from "react-dom";
 import { Marker, Popup } from "mapbox-gl";
 import { busMarkerIcon, fleetBusIcon, trainMarkerIcon } from "@/components/transit/map/icons";
-import { busGlideOrigin, createBusGlider, startBusGlider } from "@/components/transit/map/bus-glide";
+import {
+  busGlideOrigin,
+  createBusGlider,
+  refreshVehicleHeadings,
+  setVehicleViewBearing,
+  startBusGlider,
+} from "@/components/transit/map/bus-glide";
 import { latLngForVisibleView, lngLatDistance, mapHasStyle, readableRouteColor } from "@/components/transit/map/helpers";
 import { trackHtmlMarker, whenZoomSettles } from "@/components/transit/map/html-markers";
 import { useViewport } from "@/components/transit/map/hooks";
@@ -56,6 +62,15 @@ export function LiveBusLayer({
 }) {
   const map = useMap();
   const zoomingRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => setVehicleViewBearing(map.getBearing());
+    sync();
+    map.on("rotate", sync);
+    return () => {
+      map.off("rotate", sync);
+    };
+  }, [map]);
   const variantDirection = variant?.id.endsWith("-R") ? "R" : variant ? "I" : null;
   const routedBuses = useMemo(() => {
     if (fleetMode || labelWithLine || !variantDirection) return buses;
@@ -229,6 +244,7 @@ const LiveBusMarker = memo(function LiveBusMarker({
       if (!marker) return;
       marker.getElement().innerHTML = icon.html;
       marker.setOffset([-icon.anchorX, -icon.anchorY]);
+      refreshVehicleHeadings();
     });
   }, [icon]);
 

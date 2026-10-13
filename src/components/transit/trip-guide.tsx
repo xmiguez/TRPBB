@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import { formatClock } from "@/components/transit/trip-planner";
+import { operatorForLine } from "@/lib/operators";
 import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
 import {
@@ -21,6 +22,13 @@ import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
 export type GuidedTrip = { plan: TripPlan; destination: TripPlace; times: PlanTimes | null };
+
+function lineCompany(plan: TripPlan, progress: GuideState) {
+  if (progress.phase === "arrived" || progress.phase === "toDest") return null;
+  const leg = plan.legs[progress.legIndex];
+  if (!leg) return null;
+  return leg.mode === "train" ? "Biotren" : operatorForLine(leg.code);
+}
 
 const TONE: Record<Guidance["tone"], string> = {
   info: "text-foreground",
@@ -160,6 +168,7 @@ export function TripGuide({
   const detail = [guidance.detail, arrival && progress.phase !== "arrived" ? arrival : null]
     .filter(Boolean)
     .join(" · ");
+  const company = lineCompany(plan, progress);
 
   if (compact) {
     return (
@@ -171,13 +180,20 @@ export function TripGuide({
           className="min-w-0 flex-1 py-1 text-left"
         >
           <span className="block truncate text-[14px] font-medium leading-tight">{guidance.title}</span>
-          <span
-            className={cn(
-              "mt-0.5 block truncate text-[11px] leading-tight",
-              guidance.tone === "info" ? "text-muted-foreground" : TONE[guidance.tone]
+          <span className="mt-0.5 flex items-baseline gap-2">
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-[11px] leading-tight",
+                guidance.tone === "info" ? "text-muted-foreground" : TONE[guidance.tone]
+              )}
+            >
+              {detail}
+            </span>
+            {company && (
+              <span className="max-w-[42%] shrink-0 truncate text-[10px] leading-tight text-muted-foreground/70">
+                {company}
+              </span>
             )}
-          >
-            {detail}
           </span>
         </button>
         <button
@@ -196,13 +212,13 @@ export function TripGuide({
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3">
       <div className="py-2">
         <p className="text-[15px] font-medium leading-snug">{guidance.title}</p>
-        <p
-          className={cn(
-            "mt-1 text-[12px]",
-            guidance.tone === "info" ? "text-muted-foreground" : TONE[guidance.tone]
+        <p className="mt-1 flex items-baseline gap-2 text-[12px]">
+          <span className={cn("min-w-0", guidance.tone === "info" ? "text-muted-foreground" : TONE[guidance.tone])}>
+            {detail}
+          </span>
+          {company && (
+            <span className="shrink-0 text-[11px] text-muted-foreground/70">{company}</span>
           )}
-        >
-          {detail}
         </p>
       </div>
 

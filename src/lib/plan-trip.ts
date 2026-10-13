@@ -108,6 +108,20 @@ export type ApproachingBus = {
   seenAt?: string;
 };
 
+/** Open trips sort by arrival, soonest first. Closed services follow, also by arrival. */
+export type TripSortKey = {
+  reachable: boolean;
+  destSeconds: number | null;
+};
+
+export function compareTripPlans(left: TripSortKey, right: TripSortKey) {
+  if (left.reachable !== right.reachable) return left.reachable ? -1 : 1;
+  if (left.destSeconds == null && right.destSeconds == null) return 0;
+  if (left.destSeconds == null) return 1;
+  if (right.destSeconds == null) return -1;
+  return left.destSeconds - right.destSeconds;
+}
+
 export type PlanTimes = {
   plate: string | null;
   waitSeconds: number | null;
@@ -118,6 +132,10 @@ export type PlanTimes = {
   reporting: boolean;
   /** Epoch ms the other fields are relative to, so a clock time does not drift as the screen ages. */
   computedAt: number;
+  /** Vehicle that meets the traveller at a transfer, when the plan has one. */
+  transferPlate?: string | null;
+  /** Seconds from `computedAt` until that vehicle reaches the change stop. */
+  transferWaitSeconds?: number | null;
 };
 
 const visits = new Map<number, { service: number; seq: number }[]>();
@@ -500,6 +518,12 @@ export function estimatePlanTimes(
       ? { departIn: ride.departSec - clock, arriveIn: ride.arriveSec - clock, label: ride.label }
       : null;
   };
+  let transferPlate: string | null = null;
+  let transferAt: number | null = null;
+  const remember = (plate: string | null, at: number | null) => {
+    transferPlate = plate;
+    transferAt = at;
+  };
   /**
    * Boarding the second bus of a transfer. Buses on the road now can only vouch for a
    * connection a short time ahead; further out, a line that is in service at that hour
@@ -507,13 +531,31 @@ export function estimatePlanTimes(
    */
   const connectBus = (leg: TripLeg, elapsed: number) => {
     const speed = approachSpeed(speeds[leg.serviceId], BUS_MPS);
-    const eta = byArrival(second)
-      .map((bus) => busEtaSeconds(bus.meters, bus.seenAt, now, speed))
-      .find((value) => value - elapsed >= -MISSED_GRACE_S);
-    if (eta != null) return { caught: true, wait: Math.max(0, eta - elapsed) };
+    const hit = byArrival(second)
+      .map((bus) => ({ bus, eta: busEtaSeconds(bus.meters, bus.seenAt, now, speed) }))
+      .find((item) => item.eta - elapsed >= -MISSED_GRACE_S);
+    if (hit) {
+      remember(hit.bus.plate, hit.eta);
+      return { caught: true, wait: Math.max(0, hit.eta - elapsed) };
+    }
     const open = serviceStatusOf(leg.serviceId, new Date(now + elapsed * 1000)).state === "open";
-    if (open && elapsed > LIVE_HORIZON_S) return { caught: true, wait: DEFAULT_HEADWAY_S / 2 };
+    if (open && elapsed > LIVE_HORIZON_S) {
+      const wait = DEFAULT_HEADWAY_S / 2;
+      remember(null, elapsed + wait);
+      return { caught: true, wait };
+    }
+    remember(null, null);
     return { caught: false, wait: TRANSFER_BUFFER_S };
+  };
+  const connectTrain = (leg: TripLeg, elapsed: number) => {
+    const ride = trainRide(leg, elapsed + TRAIN_BOARD_BUFFER_S);
+    if (!ride) {
+      remember(null, null);
+      return null;
+    }
+    const direction = leg.serviceId.endsWith("-R") ? "R" : "I";
+    remember(`${leg.code}-${direction}-${ride.label}`, ride.departIn);
+    return ride;
   };
 
   if (plan.boarded) {
@@ -532,7 +574,7 @@ export function estimatePlanTimes(
     if (next) {
       elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
       if (next.mode === "train") {
-        const nextRide = trainRide(next, elapsed + TRAIN_BOARD_BUFFER_S);
+        const nextRide = connectTrain(next, elapsed);
         caught = nextRide != null;
         elapsed = nextRide
           ? nextRide.arriveIn + TRAIN_EXIT_S
@@ -550,6 +592,8 @@ export function estimatePlanTimes(
       destSeconds: elapsed + walkFromAlight,
       reporting: caught,
       computedAt: now,
+      transferPlate,
+      transferWaitSeconds: transferAt,
     };
   }
 
@@ -562,7 +606,7 @@ export function estimatePlanTimes(
     if (next) {
       elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
       if (next.mode === "train") {
-        const nextRide = trainRide(next, elapsed + TRAIN_BOARD_BUFFER_S);
+        const nextRide = connectTrain(next, elapsed);
         caught = caught && nextRide != null;
         elapsed = nextRide
           ? nextRide.arriveIn + TRAIN_EXIT_S
@@ -580,6 +624,8 @@ export function estimatePlanTimes(
       destSeconds: elapsed + walkFromAlight,
       reporting: caught,
       computedAt: now,
+      transferPlate,
+      transferWaitSeconds: transferAt,
     };
   }
 
@@ -596,7 +642,7 @@ export function estimatePlanTimes(
   let secondCaught = next == null;
   if (next?.mode === "train") {
     elapsed += (plan.transferWalk ?? 0) / WALK_MPS;
-    const nextRide = trainRide(next, elapsed + TRAIN_BOARD_BUFFER_S);
+    const nextRide = connectTrain(next, elapsed);
     secondCaught = nextRide != null;
     elapsed = nextRide
       ? nextRide.arriveIn + TRAIN_EXIT_S
@@ -614,6 +660,8 @@ export function estimatePlanTimes(
     destSeconds: elapsed + walkFromAlight,
     reporting: catchable != null && secondCaught,
     computedAt: now,
+    transferPlate,
+    transferWaitSeconds: transferAt,
   };
 }
 

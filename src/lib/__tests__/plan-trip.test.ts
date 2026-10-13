@@ -5,15 +5,35 @@ import { pathIndexForService } from "@/lib/service-paths";
 import { BUS_LINES } from "@/lib/routes";
 import {
   busEtaSeconds,
+  compareTripPlans,
   estimatePlanTimes,
   planTrips,
   walkSeconds,
   type TripPlace,
+  type TripSortKey,
 } from "@/lib/plan-trip";
 
 function place(stop: { id: string; name: string; lat: number; lng: number }): TripPlace {
   return { id: `stop:${stop.id}`, label: stop.name, lat: stop.lat, lng: stop.lng };
 }
+
+describe("compareTripPlans", () => {
+  const key = (reachable: boolean, destSeconds: number | null): TripSortKey => ({
+    reachable,
+    destSeconds,
+  });
+
+  it("puts the fastest open trips first and closed ones after them", () => {
+    const plans = [
+      key(false, 400),
+      key(true, 900),
+      key(true, 500),
+      key(false, 200),
+    ];
+    const ordered = [...plans].sort(compareTripPlans);
+    expect(ordered).toEqual([key(true, 500), key(true, 900), key(false, 200), key(false, 400)]);
+  });
+});
 
 describe("walkSeconds", () => {
   it("does not pad a short walk to a stop into an extra minute", () => {
@@ -193,7 +213,10 @@ describe("planTrips", () => {
     const firstBus = { plate: "FIRST1", meters: Math.ceil(walkSeconds(plan.boardWalk) * 5.5) + 200 };
     expect(estimatePlanTimes(plan, firstBus, ahead, night).reporting).toBe(false);
     const later = { plate: "LATER1", meters: 40_000 };
-    expect(estimatePlanTimes(plan, firstBus, [ahead, later], night).reporting).toBe(true);
+    const caught = estimatePlanTimes(plan, firstBus, [ahead, later], night);
+    expect(caught.reporting).toBe(true);
+    expect(caught.transferPlate).toBe("LATER1");
+    expect(caught.transferWaitSeconds).toBeGreaterThan(walkSeconds(plan.boardWalk));
   });
 
   describe("Biotren y buses", () => {

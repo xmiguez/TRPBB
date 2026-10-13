@@ -205,6 +205,11 @@ function liveBoardWait(leg: TripLeg, vehicle: LiveBus | null, now: number): numb
   return busEtaSeconds(meters, vehicle.seenAt, now);
 }
 
+function transferDue(times: PlanTimes | null, now: number) {
+  if (times?.transferWaitSeconds == null) return null;
+  return times.transferWaitSeconds - (now - times.computedAt) / 1000;
+}
+
 function waitDetail(left: number | null, train: boolean, headsign: string) {
   if (left == null) return `Hacia ${headsign}`;
   if (left < -ARRIVING_S) return train ? "Ese tren ya salió" : "La micro ya pasó este paradero";
@@ -239,7 +244,7 @@ export function describeGuide(
     const transfer = state.legIndex > 0;
     let detail = `${meters} m · ${minutes(meters)} min a pie`;
     let tone: Guidance["tone"] = "info";
-    const left = !transfer ? waitLeft(leg, times, now, vehicle) : null;
+    const left = transfer ? transferDue(times, now) : waitLeft(leg, times, now, vehicle);
     if (left != null) {
       const slack = left - walkSeconds(meters) - (train ? TRAIN_BOARD_BUFFER_S : 0);
       if (slack < -30) {
@@ -252,7 +257,8 @@ export function describeGuide(
         detail += " · justo a tiempo";
         tone = "warn";
       } else {
-        detail += ` · ${vehicleWord} ${waitText(left)}`;
+        const which = transfer && times?.transferPlate ? times.transferPlate : vehicleWord;
+        detail += ` · ${which} ${waitText(left)}`;
         tone = "ok";
       }
     }
@@ -264,10 +270,11 @@ export function describeGuide(
   }
 
   if (phase === "waiting") {
-    const left = state.legIndex === 0 ? waitLeft(leg, times, now, vehicle) : null;
+    const left = state.legIndex === 0 ? waitLeft(leg, times, now, vehicle) : transferDue(times, now);
+    const plate = state.legIndex > 0 ? times?.transferPlate : null;
     return {
       title: `Espera ${leg.code} en ${leg.boardName}`,
-      detail: waitDetail(left, train, leg.headsign),
+      detail: [plate, waitDetail(left, train, leg.headsign)].filter(Boolean).join(" · "),
       tone: left != null && left < 60 ? "warn" : "info",
     };
   }

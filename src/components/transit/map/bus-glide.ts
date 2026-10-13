@@ -34,6 +34,24 @@ const memory = new Map<string, GlideMemory>();
 const MEMORY_MS = 120_000;
 let raf = 0;
 let last = 0;
+let viewBearing = 0;
+
+/** Geographic heading drawn on a map whose "up" is `viewBearing` degrees from north. */
+export function vehicleScreenHeading(geographic: number, bearing = viewBearing) {
+  return geographic - bearing;
+}
+
+/** Keep route-aligned vehicles pointing along the path when the map bearing changes. */
+export function setVehicleViewBearing(bearing: number) {
+  if (!Number.isFinite(bearing)) return;
+  if (Math.abs(bearing - viewBearing) < 0.05) return;
+  viewBearing = bearing;
+  for (const glider of gliders) paintGlider(glider);
+}
+
+export function refreshVehicleHeadings() {
+  for (const glider of gliders) paintGlider(glider);
+}
 
 function remember(glider: Glider) {
   memory.set(glider.target.plate, {
@@ -65,9 +83,11 @@ function paintGlider(glider: Glider) {
   marker.setLngLat([glider.shown.lng, glider.shown.lat]);
   const turn = glider.turn;
   const rotor = marker.getElement()?.querySelector<HTMLElement>("[data-rot]") ?? null;
-  if (rotor && (rotor !== turn.el || Math.abs(turn.value - turn.applied) > 0.5)) {
-    rotor.style.transform = `rotate(${turn.value}deg)`;
-    turn.applied = turn.value;
+  const screen = vehicleScreenHeading(turn.value);
+  const stale = !Number.isFinite(turn.applied) || Math.abs(screen - turn.applied) > 0.5;
+  if (rotor && (rotor !== turn.el || stale)) {
+    rotor.style.transform = `rotate(${screen}deg)`;
+    turn.applied = screen;
   }
   turn.el = rotor;
 }

@@ -6,6 +6,7 @@ import {
   formatClock,
   formatWait,
   leaveMessage,
+  transferLabel,
   planNotice,
   planServiceStatus,
   walkPace,
@@ -184,6 +185,12 @@ function TripRecap({
       ? isTrain
         ? `tren sale ${formatClock(times.waitSeconds, times.computedAt)}`
         : `próxima en ${formatWait(times.waitSeconds - elapsed)}`
+      : null,
+    plan.legs[1]
+      ? (() => {
+          const change = transferLabel(times, plan.legs[1].mode === "train", now);
+          return change ? `cambio ${change}` : null;
+        })()
       : null,
     ride
       ? ride.atAlight

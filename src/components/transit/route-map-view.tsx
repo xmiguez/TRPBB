@@ -452,7 +452,7 @@ export function RouteMapView({
           line={line}
           variant={variant}
           fleetMode={fleetMode}
-          labelWithLine={Boolean(selectedStop)}
+          labelWithLine={Boolean(selectedStop) || (extraServiceIds?.length ?? 0) > 1}
           color={color}
           dark={darkMap || satellite}
           focusPlate={focusPlate}

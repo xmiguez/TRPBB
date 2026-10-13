@@ -5,6 +5,8 @@ import {
   advanceBusGlider,
   busGlideOrigin,
   createBusGlider,
+  setVehicleViewBearing,
+  vehicleScreenHeading,
 } from "@/components/transit/map/bus-glide";
 import { buildPathIndex, pointAlongPath, type PredictedBus } from "@/lib/predict-bus";
 
@@ -76,5 +78,30 @@ describe("bus glide through a camera zoom", () => {
     const again = createBusGlider(marker().ref, raw);
     expect(again.shown).toEqual(reached);
     expect(again.shown).not.toEqual(start);
+  });
+});
+
+describe("vehicle heading against a rotated map", () => {
+  it("subtracts the map bearing so the icon stays aligned with the route", () => {
+    expect(vehicleScreenHeading(90, 0)).toBe(90);
+    expect(vehicleScreenHeading(90, 90)).toBe(0);
+    expect(vehicleScreenHeading(0, 90)).toBe(-90);
+  });
+
+  it("paints the route heading relative to the current map bearing", () => {
+    const plate = `ROT-${Date.now()}`;
+    const rotor = { style: { transform: "" } };
+    const fake = {
+      setLngLat() {},
+      getElement() {
+        return { querySelector: () => rotor };
+      },
+    } as unknown as Marker;
+    const glider = createBusGlider({ current: fake }, bus(plate, 80));
+    setVehicleViewBearing(90);
+    advanceBusGlider(glider, 0.4, true);
+    const painted = Number(rotor.style.transform.replace(/[^\d.-]/g, ""));
+    expect(painted).toBeCloseTo(vehicleScreenHeading(glider.turn.value, 90), 5);
+    setVehicleViewBearing(0);
   });
 });

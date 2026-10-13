@@ -19,7 +19,7 @@ import { RouteList } from "@/components/transit/route-list";
 import { RouteMap } from "@/components/transit/route-map";
 import { RouteSearch } from "@/components/transit/route-search";
 import { TripGuide, type GuidedTrip } from "@/components/transit/trip-guide";
-import { DestinationAsk, TripPlanner } from "@/components/transit/trip-planner";
+import { DestinationAsk, formatWait, TripPlanner } from "@/components/transit/trip-planner";
 import { isGpsPlace, placeFromGps, placeFromVehicle } from "@/components/transit/map/helpers";
 import type { UserLocation } from "@/components/transit/map/types";
 import { acquireFix, mergeFix, type Fix } from "@/lib/geolocation";
@@ -194,16 +194,44 @@ export function TransitShell() {
       ? null
       : tripLive.code
     : (hasLiveFeed(selectedLine) ? selectedLine?.code : null) ?? null;
+  const transferLeg =
+    (guided || mode === "plan") && activeTrip && activeTrip.legs.length > 1
+      ? activeTrip.legs[1]
+      : null;
+  const transferIsTrain = transferLeg?.mode === "train";
+  const transferLine = transferLeg
+    ? (lines.find((line) => line.id === transferLeg.lineId) ?? null)
+    : null;
+  const transferDirection = transferLeg?.serviceId.endsWith("-R") ? "R" : "I";
   const live = useLiveBuses(liveRoute, liveRoute ? liveDirection ?? "I" : null);
+  const transferLive = useLiveBuses(
+    transferLeg && !transferIsTrain ? transferLeg.code : null,
+    transferLeg && !transferIsTrain ? transferDirection : null
+  );
   const trains = useScheduledTrains(mapLine?.mode === "train" ? mapLine : null);
+  const transferTrains = useScheduledTrains(
+    transferIsTrain && transferLine?.mode === "train" ? transferLine : null
+  );
   const liveBuses =
     trains.length > 0
       ? trains.filter((train) => !liveDirection || train.direction === liveDirection)
       : live.buses;
   const variantBuses = liveBuses.filter((bus) => bus.direction === liveDirection);
+  const transferVehicles = useMemo(() => {
+    if (!transferLeg) return [];
+    const source = transferIsTrain ? transferTrains : transferLive.buses;
+    return source
+      .filter((bus) => bus.direction === transferDirection)
+      .map((bus) => ({
+        ...bus,
+        code: bus.code ?? transferLeg.code,
+        color: bus.color ?? transferLeg.color,
+        lineId: bus.lineId ?? transferLeg.lineId,
+      }));
+  }, [transferDirection, transferIsTrain, transferLeg, transferLive.buses, transferTrains]);
   const visibleBuses = focusedPlate
     ? liveBuses.filter((bus) => bus.plate === focusedPlate)
-    : variantBuses;
+    : [...variantBuses, ...transferVehicles.filter((bus) => !variantBuses.some((item) => item.plate === bus.plate))];
   const walkSegments = useMemo(() => {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
     const first = activeTrip.legs[0];
@@ -307,9 +335,13 @@ export function TransitShell() {
         });
       }
       if (activeTrip.legs.length > 1) {
+        const changeIn =
+          tripTimes?.transferWaitSeconds != null
+            ? tripTimes.transferWaitSeconds - (Date.now() - tripTimes.computedAt) / 1000
+            : null;
         pins.push({
           ...first.alight,
-          label: "Cambio",
+          label: changeIn != null ? `Cambio · ${formatWait(changeIn)}` : "Cambio",
           color: "#b45309",
           mark: "chip",
         });
@@ -347,7 +379,7 @@ export function TransitShell() {
       });
     }
     return pins.filter((pin) => Number.isFinite(pin.lat) && Number.isFinite(pin.lng));
-  }, [activeDestination, activeTrip, guided, locateOnUser, mode, origin, rideLive, walkChips]);
+  }, [activeDestination, activeTrip, guided, locateOnUser, mode, origin, rideLive, tripTimes, walkChips]);
 
   const peeking = isMobile && !sheetOpen;
   const guideShown = guided !== null;

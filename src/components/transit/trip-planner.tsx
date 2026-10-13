@@ -6,6 +6,7 @@ import { placeFromGps } from "@/components/transit/map/helpers";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
 import { Input } from "@/components/ui/input";
 import {
+  compareTripPlans,
   estimatePlanTimes,
   metersUntilBoard,
   planTrips,
@@ -14,8 +15,10 @@ import {
   type PlanTimes,
   type TripPlace,
   type TripPlan,
+  type TripSortKey,
 } from "@/lib/plan-trip";
 import { formatParsedAddress, parseChileanAddress } from "@/lib/geocode-address";
+import { metersBetween } from "@/lib/predict-bus";
 import { liveRideProgress } from "@/lib/stop-eta";
 import type { LiveBus } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
@@ -29,6 +32,7 @@ import { acquireFix } from "@/lib/geolocation";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { track } from "@/lib/track";
 import { loadSpeedProfiles, useSpeedProfiles } from "@/lib/use-speed-profiles";
+import type { SpeedProfile } from "@/lib/learned-speed";
 import { describeStatus, serviceStatusOf, type ServiceStatus } from "@/lib/service-hours";
 import { useLatest } from "@/lib/use-latest";
 import { operatorForLine } from "@/lib/operators";
@@ -95,35 +99,14 @@ export function TripPlanner({
     onTimesRef.current?.(selectedTimes);
   }, [selectedTimes, onTimesRef]);
   const searchKey = `${origin?.id ?? ""}|${destination?.id ?? ""}`;
-  const [showAllFor, setShowAllFor] = useState<string | null>(null);
-  const showAll = showAllFor === searchKey;
-  const operating = useMemo(
-    () =>
-      plans.filter((plan) => timings[plan.id]?.reporting),
-    [plans, timings]
-  );
-  // Until the live feed answers nobody is "reporting" yet, so keep the list for later.
   const ranked = useMemo(() => {
-    const boarded = plans.filter((plan) => plan.boarded);
-    const listed = showAll
-      ? plans
-      : arrivals.ready
-        ? [...boarded.filter((plan) => !operating.some((item) => item.id === plan.id)), ...operating]
-        : boarded;
-    return [...listed].sort((left, right) => {
-      if (Boolean(left.boarded) !== Boolean(right.boarded)) return left.boarded ? -1 : 1;
-      const leftClosed = planServiceStatus(left, timings[left.id]).state === "closed";
-      const rightClosed = planServiceStatus(right, timings[right.id]).state === "closed";
-      if (leftClosed !== rightClosed) return leftClosed ? 1 : -1;
-      const leftTime = timings[left.id]?.destSeconds;
-      const rightTime = timings[right.id]?.destSeconds;
-      if (leftTime == null && rightTime == null) return 0;
-      if (leftTime == null) return 1;
-      if (rightTime == null) return -1;
-      return leftTime - rightTime;
-    });
-  }, [arrivals.ready, operating, plans, showAll, timings]);
-  const hiddenCount = plans.length - operating.length;
+    const key = (plan: TripPlan): TripSortKey => {
+      const times = timings[plan.id];
+      const reachable = !arrivals.ready || planServiceStatus(plan, times).state !== "closed";
+      return { reachable, destSeconds: times?.destSeconds ?? null };
+    };
+    return [...plans].sort((left, right) => compareTripPlans(key(left), key(right)));
+  }, [arrivals.ready, plans, timings]);
   const plannedFor = useRef("");
   const followNearest = useRef(true);
   const framedPlan = useRef("");
@@ -305,27 +288,6 @@ export function TripPlanner({
             No hay una línea directa ni un transbordo a menos de 1,5 km a pie de
             esos puntos.
           </p>
-        ) : !showAll && !arrivals.ready ? (
-          <p className="px-4 py-6 text-center text-[13px] text-muted-foreground">
-            Buscando micros en servicio…
-          </p>
-        ) : ranked.length === 0 ? (
-          <div className="px-4 py-6 text-center text-sm leading-relaxed text-muted-foreground">
-            <p>
-              Ninguna línea de este viaje tiene micros que alcances a tomar ahora, o están
-              fuera de horario.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                followNearest.current = true;
-                setShowAllFor(searchKey);
-              }}
-              className="mt-2 text-[12px] underline underline-offset-2 hover:text-foreground"
-            >
-              Ver las {plans.length} opciones sin datos en vivo
-            </button>
-          </div>
         ) : (
           wide ? (
             <PlanList
@@ -352,13 +314,6 @@ export function TripPlanner({
               }}
             />
           )
-        )}
-        {origin && destination && !showAll && arrivals.ready && hiddenCount > 0 && ranked.length > 0 && (
-          <p className="hidden px-4 pb-1 text-center text-[11px] text-muted-foreground/70 md:block">
-            {hiddenCount === 1
-              ? "1 opción oculta: sin micros que alcances, o fuera de horario"
-              : `${hiddenCount} opciones ocultas: sin micros que alcances, o fuera de horario`}
-          </p>
         )}
       </div>
       {onStart && destination && ranked.some((plan) => plan.id === selectedId) && (
@@ -534,7 +489,9 @@ function PlanSummary({
 }) {
   const [first, second] = plan.legs;
   const alight = second ?? first;
-  const now = useNow(plan.boarded && bus ? 5_000 : 60_000);
+  const now = useNow(
+    plan.boarded && bus ? 5_000 : arrival?.transferWaitSeconds != null ? 15_000 : 60_000
+  );
   const rideProfiles = useSpeedProfiles(plan.boarded ? [first.serviceId] : []);
   const live = plan.boarded
     ? liveRideProgress(plan, bus, now, rideProfiles[first.serviceId])
@@ -546,6 +503,12 @@ function PlanSummary({
       : null;
   const details = [
     arrival ? `Llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
+    second
+      ? (() => {
+          const change = transferLabel(arrival, second.mode === "train", now);
+          return change ? `cambio ${change}` : null;
+        })()
+      : null,
     live?.atAlight ? "bajas ya" : null,
     walkMin,
   ];
@@ -602,6 +565,7 @@ function PlanSummary({
                   : `${first.alightName} → ${second.boardName}`
               }
               walk={plan.transferWalk}
+              detail={transferLabel(arrival, second.mode === "train", now)}
             />
           )}
           <PlanStep
@@ -707,6 +671,7 @@ function PlanStep({
   label,
   name,
   walk = 0,
+  detail = null,
   first = false,
   last = false,
 }: {
@@ -714,6 +679,8 @@ function PlanStep({
   label: string;
   name: string;
   walk?: number;
+  /** When the connecting vehicle passes, shown instead of the walk time. */
+  detail?: string | null;
   first?: boolean;
   last?: boolean;
 }) {
@@ -734,10 +701,14 @@ function PlanStep({
       <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-[12px] leading-snug", !last && "pb-1.5")}>
         <span className="w-12 shrink-0 text-[10px] text-muted-foreground">{label}</span>
         <span className="min-w-0 flex-1 truncate text-foreground/90">{name}</span>
-        {walk >= 25 && (
-          <span className="shrink-0 text-[10px] text-muted-foreground/70">
-            {Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie
-          </span>
+        {detail ? (
+          <span className="shrink-0 text-[10px] text-foreground/80">{detail}</span>
+        ) : (
+          walk >= 25 && (
+            <span className="shrink-0 text-[10px] text-muted-foreground/70">
+              {Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie
+            </span>
+          )
         )}
       </span>
     </span>
@@ -752,6 +723,23 @@ export function formatWait(seconds: number) {
   if (minutes < 1) return "ahora";
   if (minutes === 1) return "1 min";
   return `${minutes} min`;
+}
+
+/** When the vehicle at a transfer reaches the change stop, as the clock moves. */
+export function transferLabel(
+  times: PlanTimes | null | undefined,
+  train: boolean,
+  now = Date.now()
+) {
+  if (times?.transferWaitSeconds == null) return null;
+  const left = times.transferWaitSeconds - (now - times.computedAt) / 1000;
+  if (train) {
+    if (left < 45) return "sale ahora";
+    return `sale ${formatClock(Math.max(0, times.transferWaitSeconds), times.computedAt)}`;
+  }
+  const when = left < 45 ? "ahora" : formatWait(left);
+  if (times.transferPlate) return `${times.transferPlate} · ${when}`;
+  return when === "ahora" ? "pasa ahora" : `pasa en ${when}`;
 }
 
 export function formatClock(fromSeconds: number, computedAt: number) {
@@ -773,8 +761,68 @@ function approachingBuses(buses: LiveBus[], serviceId: string, boardIndex: numbe
   return approaching;
 }
 
+type FleetSnapshot = {
+  key: string;
+  buses: Record<string, LiveBus[]>;
+  speeds: Record<string, SpeedProfile>;
+};
+
+const EMPTY_FLEET: FleetSnapshot = { key: "", buses: {}, speeds: {} };
+
+/** Times the walk and the transfer from the phone, once geolocation is on. */
+function planFromHere(
+  plan: TripPlan,
+  traveller: LiveBus | null,
+  fleet: LiveBus[],
+  speeds: FleetSnapshot["speeds"],
+  now: number
+) {
+  const first = plan.legs[0];
+  if (!first) return plan;
+  const phone = traveller ? liveRideProgress(plan, traveller, now, speeds[first.serviceId]) : null;
+  if (plan.boarded) {
+    const vehicle =
+      !phone && first.mode !== "train"
+        ? (fleet.find((item) => item.plate === plan.boarded?.plate) ?? null)
+        : null;
+    const live = phone ?? (vehicle ? liveRideProgress(plan, vehicle, now, speeds[first.serviceId]) : null);
+    if (!live) return plan;
+    return {
+      ...plan,
+      boarded: {
+        ...plan.boarded,
+        approachMeters: live.remainingMeters,
+        remainingMeters: live.remainingMeters,
+      },
+    };
+  }
+  if (!traveller) return plan;
+  return { ...plan, boardWalk: Math.round(metersBetween(traveller, first.board)) };
+}
+
+function timePlans(plans: TripPlan[], fleet: FleetSnapshot, traveller: LiveBus | null, now: number) {
+  const next: Record<string, PlanTimes> = {};
+  for (const plan of plans) {
+    const first = plan.legs[0];
+    const second = plan.legs[1];
+    if (!first) continue;
+    const buses = fleet.buses[first.serviceId] ?? [];
+    const timed = planFromHere(plan, traveller, buses, fleet.speeds, now);
+    next[plan.id] = estimatePlanTimes(
+      timed,
+      approachingBuses(buses, first.serviceId, first.boardIndex),
+      second
+        ? approachingBuses(fleet.buses[second.serviceId] ?? [], second.serviceId, second.boardIndex)
+        : null,
+      now,
+      fleet.speeds
+    );
+  }
+  return next;
+}
+
 function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
-  const [byPlan, setByPlan] = useState<Record<string, PlanTimes>>({});
+  const [fleet, setFleet] = useState<FleetSnapshot>(EMPTY_FLEET);
   const [ready, setReady] = useState(false);
   const key = plans
     .map((plan) =>
@@ -784,12 +832,11 @@ function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
     )
     .join("|");
   const plansRef = useLatest(plans);
-  const travellerRef = useLatest(traveller);
 
   useEffect(() => {
     const current = plansRef.current;
     if (current.length === 0) {
-      setByPlan({});
+      setFleet(EMPTY_FLEET);
       setReady(false);
       return;
     }
@@ -809,7 +856,7 @@ function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
     const targets = [...services.entries()];
 
     const load = async () => {
-      const buses = new Map<string, LiveBus[]>();
+      const buses: Record<string, LiveBus[]> = {};
       let cursor = 0;
       const worker = async () => {
         while (cursor < targets.length) {
@@ -822,9 +869,9 @@ function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
             );
             if (!response.ok) continue;
             const payload = (await response.json()) as { buses?: LiveBus[] };
-            buses.set(serviceId, payload.buses ?? []);
+            buses[serviceId] = payload.buses ?? [];
           } catch {
-            buses.set(serviceId, []);
+            buses[serviceId] = [];
           }
         }
       };
@@ -834,46 +881,7 @@ function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
         Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker())),
       ]);
       if (cancelled) return;
-
-      const next: Record<string, PlanTimes> = {};
-      const now = Date.now();
-      for (const plan of current) {
-        const first = plan.legs[0];
-        const second = plan.legs[1];
-        if (!first) continue;
-        const fleet = buses.get(first.serviceId) ?? [];
-        const phone = travellerRef.current
-          ? liveRideProgress(plan, travellerRef.current, now, speeds[first.serviceId])
-          : null;
-        const vehicle =
-          !phone && plan.boarded && first.mode !== "train"
-            ? (fleet.find((item) => item.plate === plan.boarded?.plate) ?? null)
-            : null;
-        const live =
-          phone ??
-          (vehicle ? liveRideProgress(plan, vehicle, now, speeds[first.serviceId]) : null);
-        const timed =
-          plan.boarded && live
-            ? {
-                ...plan,
-                boarded: {
-                  ...plan.boarded,
-                  approachMeters: live.remainingMeters,
-                  remainingMeters: live.remainingMeters,
-                },
-              }
-            : plan;
-        next[plan.id] = estimatePlanTimes(
-          timed,
-          approachingBuses(fleet, first.serviceId, first.boardIndex),
-          second
-            ? approachingBuses(buses.get(second.serviceId) ?? [], second.serviceId, second.boardIndex)
-            : null,
-          now,
-          speeds
-        );
-      }
-      setByPlan(next);
+      setFleet({ key, buses, speeds });
       setReady(true);
     };
 
@@ -886,9 +894,14 @@ function useApproachingBuses(plans: TripPlan[], traveller: LiveBus | null) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [key, plansRef, travellerRef]);
+  }, [key, plansRef]);
 
-  return { byPlan, ready };
+  const byPlan = useMemo(
+    () => (ready && fleet.key === key ? timePlans(plans, fleet, traveller, Date.now()) : {}),
+    [fleet, key, plans, ready, traveller]
+  );
+
+  return { byPlan, ready: ready && fleet.key === key };
 }
 
 /** Asks for a destination from the lines view. Origin defaults to the current GPS point. */
