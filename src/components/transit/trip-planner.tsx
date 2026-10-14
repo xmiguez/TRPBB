@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Flag, Loader2, LocateFixed, MapPin, MousePointer2, Navigation, Share2, X } from "lucide-react";
 import { placeFromGps } from "@/components/transit/map/helpers";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
@@ -29,7 +29,6 @@ import {
   type SavedSlot,
 } from "@/lib/saved";
 import { acquireFix } from "@/lib/geolocation";
-import { useMediaQuery } from "@/lib/use-media-query";
 import { track } from "@/lib/track";
 import { loadSpeedProfiles, useSpeedProfiles } from "@/lib/use-speed-profiles";
 import type { SpeedProfile } from "@/lib/learned-speed";
@@ -79,7 +78,6 @@ export function TripPlanner({
   const [locationError, setLocationError] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [editingPlaces, setEditingPlaces] = useState(false);
-  const wide = useMediaQuery("(min-width: 768px)");
 
   const plans = useMemo(
     () => (origin && destination ? planTrips(origin, destination) : []),
@@ -289,31 +287,17 @@ export function TripPlanner({
             esos puntos.
           </p>
         ) : (
-          wide ? (
-            <PlanList
-              plans={ranked}
-              selectedId={selectedId}
-              timings={timings}
-              vehicles={vehicles}
-              traveller={traveller}
-              onSelect={(plan, focusMap) => {
-                followNearest.current = false;
-                onSelect(plan, focusMap);
-              }}
-            />
-          ) : (
-            <PlanCarousel
-              plans={ranked}
-              selectedId={selectedId}
-              timings={timings}
-              vehicles={vehicles}
-              traveller={traveller}
-              onSelect={(plan, focusMap) => {
-                followNearest.current = false;
-                onSelect(plan, focusMap);
-              }}
-            />
-          )
+          <PlanList
+            plans={ranked}
+            selectedId={selectedId}
+            timings={timings}
+            vehicles={vehicles}
+            traveller={traveller}
+            onSelect={(plan, focusMap) => {
+              followNearest.current = false;
+              onSelect(plan, focusMap);
+            }}
+          />
         )}
       </div>
       {onStart && destination && ranked.some((plan) => plan.id === selectedId) && (
@@ -360,119 +344,36 @@ function PlanList({
 }) {
   return (
     <ul className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
-      {plans.map((plan) => {
+      {plans.map((plan, index) => {
         const selected = selectedId === plan.id;
         return (
-          <li key={plan.id}>
-            <button
-              type="button"
-              onClick={() => onSelect(plan, true)}
-              className={cn(
-                "w-full rounded-xl px-3 py-2.5 text-left transition-colors",
-                selected ? "bg-muted/50" : "hover:bg-muted/30"
-              )}
-            >
-              <PlanSummary
-                plan={plan}
-                arrival={timings[plan.id]}
-                expanded={selected}
-              bus={(plan.boarded ? traveller : null) ?? planBus(plan, vehicles)}
-            />
-          </button>
-        </li>
+          <Fragment key={plan.id}>
+            {index === 1 && (
+              <li className="px-3 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">
+                Otras rutas
+              </li>
+            )}
+            <li>
+              <button
+                type="button"
+                onClick={() => onSelect(plan, true)}
+                className={cn(
+                  "w-full rounded-xl px-3 py-2.5 text-left transition-colors",
+                  selected ? "bg-muted/50" : "hover:bg-muted/30"
+                )}
+              >
+                <PlanSummary
+                  plan={plan}
+                  arrival={timings[plan.id]}
+                  expanded={selected}
+                  bus={(plan.boarded ? traveller : null) ?? planBus(plan, vehicles)}
+                />
+              </button>
+            </li>
+          </Fragment>
         );
       })}
     </ul>
-  );
-}
-
-function PlanCarousel({
-  plans,
-  selectedId,
-  timings,
-  vehicles,
-  traveller = null,
-  onSelect,
-}: {
-  plans: TripPlan[];
-  selectedId: string | null;
-  timings: Record<string, PlanTimes>;
-  vehicles: LiveBus[];
-  traveller?: LiveBus | null;
-  onSelect: (plan: TripPlan, focusMap?: boolean) => void;
-}) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const plansRef = useLatest(plans);
-  const selectedRef = useLatest(selectedId);
-  const onSelectRef = useLatest(onSelect);
-  const skip = useRef(false);
-  const index = Math.max(0, plans.findIndex((plan) => plan.id === selectedId));
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el || !selectedId) return;
-    const card = el.children[index] as HTMLElement | undefined;
-    if (!card) return;
-    skip.current = true;
-    const left = card.offsetLeft - (el.clientWidth - card.offsetWidth) / 2;
-    el.scrollTo({ left: Math.max(0, left), behavior: "auto" });
-    const timer = window.setTimeout(() => {
-      skip.current = false;
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [index, selectedId]);
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    let timer = 0;
-    const onScroll = () => {
-      if (skip.current) return;
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        const mid = el.scrollLeft + el.clientWidth / 2;
-        let best = 0;
-        let bestDist = Infinity;
-        for (let i = 0; i < el.children.length; i += 1) {
-          const card = el.children[i] as HTMLElement;
-          const dist = Math.abs(card.offsetLeft + card.offsetWidth / 2 - mid);
-          if (dist < bestDist) {
-            bestDist = dist;
-            best = i;
-          }
-        }
-        const plan = plansRef.current[best];
-        if (plan && plan.id !== selectedRef.current) onSelectRef.current(plan, true);
-      }, 60);
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      el.removeEventListener("scroll", onScroll);
-      window.clearTimeout(timer);
-    };
-  }, [onSelectRef, plansRef, selectedRef]);
-
-  return (
-    <div
-      ref={scrollerRef}
-        className="flex min-h-0 w-full min-w-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-    >
-      {plans.map((plan) => (
-        <article
-          key={plan.id}
-          className="flex min-w-full shrink-0 basis-full snap-start flex-col justify-center px-3 py-1"
-        >
-          <div className="rounded-xl bg-muted/40 px-3 py-2.5">
-            <PlanSummary
-              plan={plan}
-              arrival={timings[plan.id]}
-              expanded
-              bus={(plan.boarded ? traveller : null) ?? planBus(plan, vehicles)}
-            />
-          </div>
-        </article>
-      ))}
-    </div>
   );
 }
 
@@ -501,7 +402,11 @@ function PlanSummary({
     !expanded && plan.walkMeters >= 25
       ? `${Math.max(1, Math.round(walkSeconds(plan.walkMeters) / 60))} min a pie`
       : null;
+  const stations = second
+    ? `${first.boardName} → ${first.alightName === second.boardName ? first.alightName : `${first.alightName} / ${second.boardName}`} → ${alight.alightName}`
+    : `${first.boardName} → ${alight.alightName}`;
   const details = [
+    !expanded ? stations : null,
     arrival ? `Llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
     second
       ? (() => {

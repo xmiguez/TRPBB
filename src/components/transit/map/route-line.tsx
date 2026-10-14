@@ -15,12 +15,12 @@ function lineWidth(walk: boolean, satellite: boolean): ExpressionSpecification {
     11,
     walk ? 3.25 : satellite ? 4.25 : 4,
     15.5,
-    walk ? 3.5 : 2.75,
+    walk ? 4.5 : satellite ? 5.25 : 4.75,
   ];
 }
 
 function haloWidth(satellite: boolean): ExpressionSpecification {
-  return ["interpolate", ["linear"], ["zoom"], 11, satellite ? 7.5 : 6.25, 15.5, satellite ? 6 : 5];
+  return ["interpolate", ["linear"], ["zoom"], 11, satellite ? 7.5 : 6.25, 15.5, satellite ? 8 : 7];
 }
 
 function lineData(positions: Coordinates[]) {
@@ -116,7 +116,8 @@ function RouteLine({
     map.setPaintProperty(lineId, "line-color", stroke);
     map.setPaintProperty(lineId, "line-width", lineWidth(walk, satellite));
     map.setPaintProperty(lineId, "line-opacity", walk ? 0.95 : 0.9);
-    map.setPaintProperty(lineId, "line-dasharray", walk ? [0.4, 2] : [1, 0]);
+    if (walk) map.setPaintProperty(lineId, "line-dasharray", [0.4, 2]);
+    else map.setPaintProperty(lineId, "line-dasharray", null);
   }, [dark, haloId, lineId, map, positions, satellite, sourceId, stroke, styleRevision, walk]);
 
   return null;

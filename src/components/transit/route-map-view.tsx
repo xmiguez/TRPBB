@@ -28,6 +28,8 @@ import { UserLocationLayer } from "@/components/transit/map/user-location-layer"
 import { Button } from "@/components/ui/button";
 import type { MapStop } from "@/lib/map-stops";
 import type { TripPlace } from "@/lib/plan-trip";
+import { slicePathBetween } from "@/lib/predict-bus";
+import { pathIndexForService } from "@/lib/service-paths";
 import { busesAroundStop } from "@/lib/stop-eta";
 import { StopPanel } from "@/components/transit/stop-panel";
 import { useAllLiveBuses } from "@/lib/use-live-buses";
@@ -314,10 +316,15 @@ export function RouteMapView({
     if (!center || !onPickPlace) return;
     onPickPlace(placeFromLatLng(center.lat, center.lng));
   }, [onPickPlace]);
-  const positions = useMemo(
-    () => (variant?.path ?? []) as Coordinates[],
-    [variant]
-  );
+  const followed = focusPlate ? (mapBuses.find((bus) => bus.plate === focusPlate) ?? null) : null;
+  const positions = useMemo(() => {
+    const full = (variant?.path ?? []) as Coordinates[];
+    if (!followed || !variant || full.length < 2) return full;
+    const shape = pathIndexForService(variant.id);
+    if (!shape) return full;
+    const ahead = slicePathBetween(shape, followed, full[full.length - 1]);
+    return ahead.length > 1 ? ahead : full;
+  }, [followed, variant]);
   const tripFit = useMemo(() => {
     const pathPoints = tripPaths.flatMap((path) => path.points);
     const pinPoints = tripPins

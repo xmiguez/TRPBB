@@ -120,6 +120,15 @@ describe("planTrips", () => {
     expect(sister?.boardWalk).toBeLessThan(60);
   });
 
+  it("also lists other stops and stations of the same line", () => {
+    const origin: TripPlace = { id: "point:a", label: "A", lat: -36.81775, lng: -73.03819 };
+    const destination: TripPlace = { id: "point:b", label: "B", lat: -36.7394, lng: -72.9975 };
+    const sameLine = planTrips(origin, destination).filter((plan) => plan.legs[0].code === "32G" && plan.legs.length === 1);
+    const boards = new Set(sameLine.map((plan) => plan.legs[0].boardName));
+    expect(boards.size).toBeGreaterThan(1);
+    expect([...boards].some((name) => name.includes("Lientur"))).toBe(true);
+  });
+
   // No line serves this pair directly, so the planner has to combine two of them.
   const changeFrom: TripPlace = { id: "point:c1", label: "C1", lat: -36.84163, lng: -73.10703 };
   const changeTo: TripPlace = { id: "point:c2", label: "C2", lat: -36.78033, lng: -73.04794 };
@@ -146,6 +155,15 @@ describe("planTrips", () => {
       expect(plan.transferWalk ?? 0).toBeLessThanOrEqual(maxWalk);
       expect(Math.abs(gap - (plan.transferWalk ?? 0))).toBeLessThan(2);
       expect(plan.walkMeters).toBe(plan.boardWalk + (plan.transferWalk ?? 0) + plan.alightWalk);
+    }
+  });
+
+  it("walks the last stretch when the destination is within 300 m, instead of changing bus or train", () => {
+    const transfers = planTrips(changeFrom, changeTo).filter((plan) => plan.legs.length > 1);
+    expect(transfers.length).toBeGreaterThan(0);
+    for (const plan of transfers) {
+      expect(metersBetween(plan.legs[0].alight, changeTo)).toBeGreaterThan(300);
+      expect(metersBetween(plan.legs[1].board, changeTo)).toBeGreaterThan(300);
     }
   });
 

@@ -24,7 +24,7 @@ import { isGpsPlace, placeFromGps, placeFromVehicle } from "@/components/transit
 import type { UserLocation } from "@/components/transit/map/types";
 import { acquireFix, mergeFix, type Fix } from "@/lib/geolocation";
 import { findStop, type MapStop } from "@/lib/map-stops";
-import type { PlanTimes, TripPlace, TripPlan } from "@/lib/plan-trip";
+import { metersUntilBoard, type PlanTimes, type TripPlace, type TripPlan } from "@/lib/plan-trip";
 import type { LiveBus } from "@/lib/types";
 import { metersBetween, slicePathBetween } from "@/lib/predict-bus";
 import { BUS_LINES, hasLiveFeed, searchLines } from "@/lib/routes";
@@ -45,7 +45,7 @@ import { MAX_WALK_METERS, MIN_WALK_METERS, midpointOf } from "@/lib/walk-route";
 const WALK_COLOR = "#475569";
 // Heights of the phone bottom sheet; the Tailwind classes on the aside must match.
 const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
-const SHEET_PLAN_HEIGHT = "calc(13.75rem + env(safe-area-inset-bottom))";
+const SHEET_PLAN_HEIGHT = "calc(min(42dvh, 22rem) + env(safe-area-inset-bottom))";
 const SHEET_GUIDE_HEIGHT = "calc(6.25rem + env(safe-area-inset-bottom))";
 const SHEET_ASK_HEIGHT = "calc(4.75rem + env(safe-area-inset-bottom))";
 const SIDE_PANEL_WIDTH = "20.75rem";
@@ -229,6 +229,24 @@ export function TransitShell() {
         lineId: bus.lineId ?? transferLeg.lineId,
       }));
   }, [transferDirection, transferIsTrain, transferLeg, transferLive.buses, transferTrains]);
+  const transferApproach = useMemo(() => {
+    if (!transferLeg || transferVehicles.length === 0) return null;
+    const named = tripTimes?.transferPlate
+      ? transferVehicles.find((bus) => bus.plate === tripTimes.transferPlate)
+      : null;
+    if (named && metersUntilBoard(transferLeg.serviceId, transferLeg.boardIndex, named) != null) {
+      return named;
+    }
+    let best: LiveBus | null = null;
+    let bestMeters = Number.POSITIVE_INFINITY;
+    for (const bus of transferVehicles) {
+      const remaining = metersUntilBoard(transferLeg.serviceId, transferLeg.boardIndex, bus);
+      if (remaining == null || remaining >= bestMeters) continue;
+      best = bus;
+      bestMeters = remaining;
+    }
+    return best;
+  }, [transferLeg, transferVehicles, tripTimes?.transferPlate]);
   const visibleBuses = focusedPlate
     ? liveBuses.filter((bus) => bus.plate === focusedPlate)
     : [...variantBuses, ...transferVehicles.filter((bus) => !variantBuses.some((item) => item.plate === bus.plate))];
@@ -263,7 +281,6 @@ export function TransitShell() {
     [locateOnUser, rideServiceId, userFix]
   );
   // With the locate button on, the remaining ride is measured from the phone.
-  // Off the route, that yields nothing and the planned line stays whole.
   const rideSubject = locateOnUser ? userProbe : trackedVehicle;
   const rideLive = activeTrip
     ? liveRideProgress(activeTrip, rideSubject, Date.now(), rideServiceId ? rideProfiles[rideServiceId] : undefined)
@@ -277,20 +294,33 @@ export function TransitShell() {
   );
   const tripPaths = useMemo(() => {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
+    const cursor =
+      rideLive && !rideLive.atAlight
+        ? rideLive.here
+        : rideSubject && !rideLive?.atAlight
+          ? rideSubject
+          : null;
+    const legs = activeTrip.legs.map((leg, index) => {
+      if (index !== 0 || !cursor) return { color: leg.color, points: leg.path };
+      const shape = pathIndexForService(leg.serviceId);
+      const points = shape ? slicePathBetween(shape, cursor, leg.alight) : leg.path;
+      return { color: leg.color, points: points.length > 1 ? points : leg.path };
+    });
+    // The connecting bus or train is still upstream of the change stop, outside the
+    // ride the passenger takes. Draw that approach so the vehicle stays inside the frame.
+    const nextLeg = activeTrip.legs[1];
+    if (nextLeg && transferApproach) {
+      const shape = pathIndexForService(nextLeg.serviceId);
+      const points = shape
+        ? slicePathBetween(shape, transferApproach, nextLeg.board)
+        : [transferApproach, nextLeg.board];
+      legs.push({ color: nextLeg.color, points });
+    }
     return [
-      ...activeTrip.legs.map((leg, index) => {
-        if (index === 0 && rideSubject && rideLive && !rideLive.atAlight) {
-          const shape = pathIndexForService(leg.serviceId);
-          const points = shape
-            ? slicePathBetween(shape, rideLive.here, leg.alight)
-            : leg.path;
-          return { color: leg.color, points };
-        }
-        return { color: leg.color, points: leg.path };
-      }),
-      ...walkRoutes.map((route) => ({ color: WALK_COLOR, points: route.points, walk: true })),
+      ...legs,
+      ...walkRoutes.map((route) => ({ color: WALK_COLOR, points: route.points, walk: true as const })),
     ];
-  }, [activeTrip, guided, mode, rideLive, rideSubject, walkRoutes]);
+  }, [activeTrip, guided, mode, rideLive, rideSubject, transferApproach, walkRoutes]);
   const walkChips = useMemo(
     () =>
       walkRoutes
@@ -614,7 +644,7 @@ export function TransitShell() {
           onStopOpen={() => {
             if (isMobile) setPanelOpen(false);
           }}
-          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}|${busFocusToken}|${panelOpen ? "open" : "closed"}`}
+          cameraToken={`${origin?.id ?? ""}|${destination?.id ?? ""}|${activeTrip?.id ?? ""}|${transferApproach?.plate ?? ""}|${selectedLineId ?? ""}|${resolvedVariantId ?? ""}|${focusedPlate ?? ""}|${cameraNonce}|${busFocusToken}|${panelOpen ? "open" : "closed"}`}
         />
       </div>
 
@@ -689,7 +719,7 @@ export function TransitShell() {
           keyboardInset === 0 && "max-md:pb-[env(safe-area-inset-bottom)]",
           sheetOpen
             ? mode === "plan"
-              ? "max-md:h-[calc(13.75rem+env(safe-area-inset-bottom))]"
+              ? "max-md:h-[calc(min(42dvh,22rem)+env(safe-area-inset-bottom))]"
               : "max-md:h-[min(50dvh,32rem)]"
             : "max-md:pointer-events-none max-md:h-0 max-md:border-transparent max-md:opacity-0",
           "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),20rem)] md:rounded-2xl md:border-border/30 md:shadow-md md:ring-1 md:ring-black/5 md:dark:ring-white/10",
