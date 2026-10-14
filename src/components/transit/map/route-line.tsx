@@ -117,7 +117,7 @@ function RouteLine({
     map.setPaintProperty(lineId, "line-width", lineWidth(walk, satellite));
     map.setPaintProperty(lineId, "line-opacity", walk ? 0.95 : 0.9);
     if (walk) map.setPaintProperty(lineId, "line-dasharray", [0.4, 2]);
-    else map.setPaintProperty(lineId, "line-dasharray", null);
+    else map.setPaintProperty(lineId, "line-dasharray", undefined);
   }, [dark, haloId, lineId, map, positions, satellite, sourceId, stroke, styleRevision, walk]);
 
   return null;
