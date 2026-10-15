@@ -7,6 +7,7 @@ import {
 } from "@/lib/geocode-address";
 import { placeLabel, reverseLabel, type NominatimPlace } from "@/lib/nominatim-label";
 import type { TripPlace } from "@/lib/plan-trip";
+import { searchMapboxAddress } from "@/lib/mapbox-geocode";
 import { mergePlaces, nominatimPoi, photonPlace, type PhotonFeature } from "@/lib/place-search";
 import { clientKey, RateLimiter, SerialThrottle, TtlCache } from "@/lib/server-guards";
 
@@ -184,8 +185,10 @@ export async function GET(request: NextRequest) {
     return Response.json({ places: [] });
   }
 
+  const parsedEarly = parseChileanAddress(query);
+  const addressQuery = Boolean(parsedEarly.street && parsedEarly.number);
   const cacheKey = query.toLowerCase().replace(/\s+/g, " ");
-  const cached = cache.get(cacheKey);
+  const cached = addressQuery ? undefined : cache.get(cacheKey);
   if (cached) return Response.json({ places: cached }, { headers: CACHE_HEADERS });
 
   if (!limiter.allow(clientKey(request))) {
@@ -197,6 +200,17 @@ export async function GET(request: NextRequest) {
 
   try {
     const parsed = parseChileanAddress(query);
+    const isAddress = Boolean(parsed.street && parsed.number);
+    if (isAddress) {
+      const fromMapbox = await searchMapboxAddress(parsed);
+      if (fromMapbox.length > 0) {
+        return Response.json(
+          { places: fromMapbox },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
+
     const overpass =
       parsed.street && parsed.number
         ? Promise.race([
@@ -215,7 +229,6 @@ export async function GET(request: NextRequest) {
           ? `${query}, Chile`
           : `${query}, Concepción, Chile`;
 
-    const isAddress = Boolean(parsed.street && parsed.number);
     const [exact, named, photon] = await Promise.all([
       overpass,
       searchNominatim(isAddress ? nominatimQuery : query, !isAddress),

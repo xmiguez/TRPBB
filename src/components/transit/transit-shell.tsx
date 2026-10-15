@@ -45,7 +45,7 @@ import { MAX_WALK_METERS, MIN_WALK_METERS, midpointOf } from "@/lib/walk-route";
 const WALK_COLOR = "#475569";
 // Heights of the phone bottom sheet; the Tailwind classes on the aside must match.
 const SHEET_OPEN_HEIGHT = "min(50dvh, 32rem)";
-const SHEET_PLAN_HEIGHT = "calc(min(42dvh, 22rem) + env(safe-area-inset-bottom))";
+const SHEET_PLAN_HEIGHT = "calc(min(58dvh, 34rem) + env(safe-area-inset-bottom))";
 const SHEET_GUIDE_HEIGHT = "calc(6.25rem + env(safe-area-inset-bottom))";
 const SHEET_ASK_HEIGHT = "calc(4.75rem + env(safe-area-inset-bottom))";
 const SIDE_PANEL_WIDTH = "20.75rem";
@@ -230,26 +230,27 @@ export function TransitShell() {
       }));
   }, [transferDirection, transferIsTrain, transferLeg, transferLive.buses, transferTrains]);
   const transferApproach = useMemo(() => {
-    if (!transferLeg || transferVehicles.length === 0) return null;
-    const named = tripTimes?.transferPlate
-      ? transferVehicles.find((bus) => bus.plate === tripTimes.transferPlate)
-      : null;
-    if (named && metersUntilBoard(transferLeg.serviceId, transferLeg.boardIndex, named) != null) {
-      return named;
-    }
-    let best: LiveBus | null = null;
-    let bestMeters = Number.POSITIVE_INFINITY;
-    for (const bus of transferVehicles) {
-      const remaining = metersUntilBoard(transferLeg.serviceId, transferLeg.boardIndex, bus);
-      if (remaining == null || remaining >= bestMeters) continue;
-      best = bus;
-      bestMeters = remaining;
-    }
-    return best;
+    if (!transferLeg || !tripTimes?.transferPlate) return null;
+    // The itinerary already names the vehicle the traveler can catch. The nearest
+    // bus on that line is often one that passes the stop before they arrive.
+    return transferVehicles.find((bus) => bus.plate === tripTimes.transferPlate) ?? null;
   }, [transferLeg, transferVehicles, tripTimes?.transferPlate]);
-  const visibleBuses = focusedPlate
-    ? liveBuses.filter((bus) => bus.plate === focusedPlate)
-    : [...variantBuses, ...transferVehicles.filter((bus) => !variantBuses.some((item) => item.plate === bus.plate))];
+  const pickupPlate = activeTrip?.boarded?.plate ?? tripTimes?.plate ?? null;
+  const pickupBus = pickupPlate
+    ? (variantBuses.find((bus) => bus.plate === pickupPlate) ??
+      liveBuses.find((bus) => bus.plate === pickupPlate) ??
+      null)
+    : null;
+  const planningMap = Boolean(activeTrip) && (Boolean(guided) || mode === "plan");
+  const rideBuses = [pickupBus, transferApproach].filter((bus): bus is LiveBus => bus != null);
+  const visibleBuses = planningMap
+    ? rideBuses.filter((bus, index) => rideBuses.findIndex((item) => item.plate === bus.plate) === index)
+    : focusedPlate
+      ? liveBuses.filter((bus) => bus.plate === focusedPlate)
+      : [
+          ...variantBuses,
+          ...transferVehicles.filter((bus) => !variantBuses.some((item) => item.plate === bus.plate)),
+        ];
   const walkSegments = useMemo(() => {
     if (!activeTrip || (!guided && mode !== "plan")) return [];
     const first = activeTrip.legs[0];
@@ -309,11 +310,17 @@ export function TransitShell() {
     // The connecting bus or train is still upstream of the change stop, outside the
     // ride the passenger takes. Draw that approach so the vehicle stays inside the frame.
     const nextLeg = activeTrip.legs[1];
-    if (nextLeg && transferApproach) {
+    const approaching =
+      nextLeg &&
+      transferApproach &&
+      metersUntilBoard(nextLeg.serviceId, nextLeg.boardIndex, transferApproach) != null
+        ? transferApproach
+        : null;
+    if (nextLeg && approaching) {
       const shape = pathIndexForService(nextLeg.serviceId);
       const points = shape
-        ? slicePathBetween(shape, transferApproach, nextLeg.board)
-        : [transferApproach, nextLeg.board];
+        ? slicePathBetween(shape, approaching, nextLeg.board)
+        : [approaching, nextLeg.board];
       legs.push({ color: nextLeg.color, points });
     }
     return [
@@ -719,7 +726,7 @@ export function TransitShell() {
           keyboardInset === 0 && "max-md:pb-[env(safe-area-inset-bottom)]",
           sheetOpen
             ? mode === "plan"
-              ? "max-md:h-[calc(min(42dvh,22rem)+env(safe-area-inset-bottom))]"
+              ? "max-md:h-[calc(min(58dvh,34rem)+env(safe-area-inset-bottom))]"
               : "max-md:h-[min(50dvh,32rem)]"
             : "max-md:pointer-events-none max-md:h-0 max-md:border-transparent max-md:opacity-0",
           "md:absolute md:top-3 md:left-3 md:bottom-3 md:w-[min(calc(100%-1.5rem),20rem)] md:rounded-2xl md:border-border/30 md:shadow-md md:ring-1 md:ring-black/5 md:dark:ring-white/10",

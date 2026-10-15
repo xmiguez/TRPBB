@@ -63,7 +63,7 @@ Las posiciones vienen de `phone.dtpr.transapp.cl`, una API no oficial. Cada posi
 ## Mapa y búsqueda de direcciones
 
 - Mapa: Mapbox Standard (día/noche según el tema). El service worker guarda las últimas ~600 peticiones a `api.mapbox.com` para que el mapa siga mostrándose sin conexión.
-- Direcciones: Nominatim y Overpass, con caché y límite de uso en `/api/geocode`.
+- Direcciones: Geocoding de Mapbox (números de casa en Chile). Si no hay token o no hay resultado, Nominatim y Overpass siguen como respaldo. Caché y límite de uso en `/api/geocode`.
 
 ## Horarios y avisos de servicio
 

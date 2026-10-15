@@ -228,10 +228,10 @@ export function TripPlanner({
               onClick={() => setEditingPlaces(true)}
               className="min-w-0 flex-1 py-0.5 text-left"
             >
-              <span className="block truncate text-[13px] font-medium leading-tight">
+              <span className="block text-[13px] font-medium leading-tight">
                 {destination.label}
               </span>
-              <span className="hidden truncate text-[11px] text-muted-foreground md:mt-0.5 md:block">
+              <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
                 Desde {origin?.label ?? "tu ubicación"}
               </span>
             </button>
@@ -468,26 +468,23 @@ function PlanSummary({
               {arrivalClock}
             </span>
           </span>
-          <span className="truncate text-[11px] text-muted-foreground">
-            <span className="md:hidden">{durationMin != null ? `${durationMin} min` : ""}</span>
-            <span className="hidden md:inline">
-              {[
-                durationMin != null ? `${durationMin} min` : null,
-                second ? "1 cambio" : null,
-                walkMin != null ? `${walkMin} min a pie` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </span>
+          <span className="text-right text-[11px] leading-snug text-muted-foreground">
+            {[
+              durationMin != null ? `${durationMin} min` : null,
+              second ? "1 cambio" : null,
+              walkMin != null ? `${walkMin} min a pie` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
         </span>
       ) : (
         <>
-          <span className="mt-1 block truncate text-[12px] leading-snug text-foreground/90">
+          <span className="mt-1 block text-[12px] leading-snug text-foreground/90">
             {path}
           </span>
           {meta.length > 0 && (
-            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
               {meta.join(" · ")}
             </span>
           )}
@@ -655,25 +652,20 @@ function PlanStep({
           style={{ backgroundColor: color }}
         />
       </span>
-      <span className={cn("min-w-0 flex-1", !last && "pb-1.5 md:pb-2.5")}>
-        <span className="flex items-baseline gap-2 md:justify-between">
-          <span className="w-12 shrink-0 text-[10px] font-medium tracking-wide text-muted-foreground uppercase md:w-auto">
+      <span className={cn("min-w-0 flex-1", !last && "pb-2 md:pb-2.5")}>
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
             {label}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-[13px] leading-snug text-foreground md:hidden">
-            {name}
           </span>
           {aside && (
             <span className="shrink-0 text-[11px] tabular-nums text-foreground/80">{aside}</span>
           )}
         </span>
-        <span className="mt-0.5 hidden text-[13px] leading-snug text-foreground line-clamp-2 md:block">
+        <span className="mt-0.5 block text-[13px] leading-snug text-pretty text-foreground">
           {name}
         </span>
         {hint && (
-          <span className="mt-0.5 hidden truncate text-[11px] text-muted-foreground md:block">
-            {hint}
-          </span>
+          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{hint}</span>
         )}
       </span>
     </span>
@@ -969,7 +961,9 @@ function PlaceField({
         setAddresses(places);
         // The server keeps loading street data after answering with a rough guess,
         // so asking again shortly after usually returns the exact spot.
-        const rough = places.some((place) => place.hint === "Ubicación aproximada");
+        const rough = places.some(
+          (place) => place.hint === "Ubicación aproximada" && !place.id.startsWith("mbx:")
+        );
         if (rough && attempt < 2) {
           retry = window.setTimeout(() => void load(attempt + 1), 7_000);
         }
@@ -998,21 +992,19 @@ function PlaceField({
     kind: "stop" as const,
     hint: "Paradero",
   }));
-  const geocoded = addresses.find((place) => place.kind === "address") ?? null;
-  const typedAddress: TripPlace | null = typedLabel
-    ? {
-        id: geocoded?.id ?? `typed:${typedLabel}`,
-        label: geocoded?.label ?? typedLabel,
-        lat: geocoded?.lat ?? 0,
-        lng: geocoded?.lng ?? 0,
-        kind: "address",
-        hint: geocoded
-          ? (geocoded.hint ?? "Dirección")
-          : searching
-            ? "Buscando en el mapa…"
-            : "No se encontró en el mapa",
-      }
-    : null;
+  const geocoded = addresses.find((place) => place.kind === "address" && place.lat && place.lng) ?? null;
+  const located = addresses.some((place) => place.lat && place.lng);
+  const pendingAddress: TripPlace | null =
+    typedLabel && !located
+      ? {
+          id: `typed:${typedLabel}`,
+          label: typedLabel,
+          lat: 0,
+          lng: 0,
+          kind: "address",
+          hint: searching ? "Buscando en el mapa…" : "No se encontró en el mapa",
+        }
+      : null;
 
   const suggestions: TripPlace[] = [];
   const seenIds = new Set<string>();
@@ -1021,11 +1013,10 @@ function PlaceField({
     seenIds.add(place.id);
     suggestions.push(place);
   };
-  if (typedAddress) addSuggestion(typedAddress);
+  if (pendingAddress) addSuggestion(pendingAddress);
   for (const stop of stops) addSuggestion(stop);
   for (const place of addresses) {
-    if (place.kind === "street") continue;
-    if (typedAddress && place.kind === "address") continue;
+    if (place.kind === "street" && !place.id.startsWith("mbx:")) continue;
     addSuggestion(place);
   }
   const typed = query.trim().length >= 2;

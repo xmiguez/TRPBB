@@ -119,6 +119,9 @@ export function RouteMapView({
     showAllBuses && (fleet.status === "loading" || fleet.status === "idle");
   const allTrains = useAllScheduledTrains(showAllBuses);
   const mapBuses = useMemo(() => {
+    // A planned trip already names the vehicles that pick the traveler up,
+    // including the one at a transfer. A focused plate must not hide that second bus.
+    if (tripPaths.length > 0) return buses;
     if (focusPlate) {
       const fromLive = buses.filter((bus) => bus.plate === focusPlate);
       if (fromLive.length > 0) return fromLive;
@@ -134,7 +137,7 @@ export function RouteMapView({
       });
     const road = fleet.status === "live" || fleet.buses.length > 0 ? fleet.buses : buses;
     return [...unique(road), ...unique(allTrains)];
-  }, [allTrains, buses, fleet.buses, fleet.status, focusPlate, showAllBuses]);
+  }, [allTrains, buses, fleet.buses, fleet.status, focusPlate, showAllBuses, tripPaths.length]);
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
   const [tracking, setTracking] = useState(false);
   const [followUser, setFollowUser] = useState(false);
