@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Flag, Loader2, LocateFixed, MapPin, MousePointer2, Navigation, Share2, X } from "lucide-react";
 import { placeFromGps } from "@/components/transit/map/helpers";
 import { ReportForm, reportsAvailable } from "@/components/transit/report-form";
@@ -353,13 +353,15 @@ function PlanList({
                 Otras rutas
               </li>
             )}
-            <li>
+            <PlanListItem selected={selected}>
               <button
                 type="button"
                 onClick={() => onSelect(plan, true)}
                 className={cn(
-                  "w-full rounded-xl px-3 py-2.5 text-left transition-colors",
-                  selected ? "bg-muted/50" : "hover:bg-muted/30"
+                  "w-full rounded-xl px-2.5 py-2 text-left transition-colors md:px-3 md:py-2.5",
+                  selected
+                    ? "bg-muted/70 ring-1 ring-foreground/10"
+                    : "hover:bg-muted/40"
                 )}
               >
                 <PlanSummary
@@ -369,12 +371,27 @@ function PlanList({
                   bus={(plan.boarded ? traveller : null) ?? planBus(plan, vehicles)}
                 />
               </button>
-            </li>
+            </PlanListItem>
           </Fragment>
         );
       })}
     </ul>
   );
+}
+
+function PlanListItem({
+  selected,
+  children,
+}: {
+  selected: boolean;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!selected || !window.matchMedia("(max-width: 767px)").matches) return;
+    ref.current?.scrollIntoView({ block: "start" });
+  }, [selected]);
+  return <li ref={ref}>{children}</li>;
 }
 
 function PlanSummary({
@@ -398,65 +415,94 @@ function PlanSummary({
     ? liveRideProgress(plan, bus, now, rideProfiles[first.serviceId])
     : null;
   const notice = planNotice(plan, arrival);
-  const walkMin =
-    !expanded && plan.walkMeters >= 25
-      ? `${Math.max(1, Math.round(walkSeconds(plan.walkMeters) / 60))} min a pie`
-      : null;
-  const stations = second
-    ? `${first.boardName} → ${first.alightName === second.boardName ? first.alightName : `${first.alightName} / ${second.boardName}`} → ${alight.alightName}`
-    : `${first.boardName} → ${alight.alightName}`;
-  const details = [
-    !expanded ? stations : null,
-    arrival ? `Llegas ${formatClock(arrival.destSeconds, arrival.computedAt)}` : null,
-    second
-      ? (() => {
-          const change = transferLabel(arrival, second.mode === "train", now);
-          return change ? `cambio ${change}` : null;
-        })()
-      : null,
-    live?.atAlight ? "bajas ya" : null,
-    walkMin,
-  ];
   const company = (leg: typeof first) =>
     leg.mode === "train" ? "Biotren" : operatorForLine(leg.code);
+  const firstCompany = company(first);
+  const secondCompany = second ? company(second) : null;
+  const arrivalClock = arrival ? formatClock(arrival.destSeconds, arrival.computedAt) : null;
+  const durationMin = arrival
+    ? Math.max(1, Math.round((arrival.destSeconds - (now - arrival.computedAt) / 1000) / 60))
+    : null;
+  const walkMin =
+    plan.walkMeters >= 25
+      ? Math.max(1, Math.round(walkSeconds(plan.walkMeters) / 60))
+      : null;
+  const path = `${first.boardName} → ${alight.alightName}`;
+  const meta = [
+    arrivalClock ? `Llegas ${arrivalClock}` : null,
+    durationMin != null ? `${durationMin} min` : null,
+    second ? "1 cambio" : null,
+    walkMin != null ? `${walkMin} min a pie` : null,
+    live?.atAlight ? "bajas ya" : null,
+  ].filter(Boolean);
 
   return (
     <span className="block">
       <span className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-1">
           <LineBadge code={first.code} color={first.color} />
-          <span className="truncate text-[11px] text-muted-foreground">
-            {company(first)}
-          </span>
           {second && (
             <>
-              <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
+              <ChevronRight className="size-3 shrink-0 text-muted-foreground/50" />
               <LineBadge code={second.code} color={second.color} />
-              {company(second) !== company(first) && (
-                <span className="truncate text-[11px] text-muted-foreground">
-                  {company(second)}
-                </span>
-              )}
             </>
           )}
         </span>
         {notice && (
-          <span className={cn("shrink-0 text-[12px] font-medium", notice.className)}>
+          <span
+            className={cn(
+              "shrink-0 text-right text-[12px] font-semibold leading-tight max-md:max-w-[9.5rem]",
+              notice.className
+            )}
+          >
             {notice.text}
           </span>
         )}
       </span>
-      <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-        {details.filter(Boolean).join(" · ")}
-      </span>
+
+      {expanded && arrivalClock ? (
+        <span className="mt-1 flex items-baseline justify-between gap-2 md:mt-2">
+          <span className="flex items-baseline gap-1.5">
+            <span className="text-[11px] text-muted-foreground">Llegas</span>
+            <span className="text-[15px] font-semibold tabular-nums leading-none tracking-tight md:text-[17px]">
+              {arrivalClock}
+            </span>
+          </span>
+          <span className="truncate text-[11px] text-muted-foreground">
+            <span className="md:hidden">{durationMin != null ? `${durationMin} min` : ""}</span>
+            <span className="hidden md:inline">
+              {[
+                durationMin != null ? `${durationMin} min` : null,
+                second ? "1 cambio" : null,
+                walkMin != null ? `${walkMin} min a pie` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </span>
+        </span>
+      ) : (
+        <>
+          <span className="mt-1 block truncate text-[12px] leading-snug text-foreground/90">
+            {path}
+          </span>
+          {meta.length > 0 && (
+            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+              {meta.join(" · ")}
+            </span>
+          )}
+        </>
+      )}
+
       {expanded && (
-        <span className="mt-1.5 block">
+        <span className="mt-1.5 block border-t border-border/60 pt-1.5 md:mt-2.5 md:pt-2">
           {!(plan.boarded && live?.atAlight) && (
             <PlanStep
               color={first.color}
               label={plan.boarded ? "Sigue" : "Sube"}
               name={live?.nextName ?? first.boardName}
               walk={plan.boarded ? 0 : plan.boardWalk}
+              hint={firstCompany}
               first
             />
           )}
@@ -471,6 +517,7 @@ function PlanSummary({
               }
               walk={plan.transferWalk}
               detail={transferLabel(arrival, second.mode === "train", now)}
+              hint={secondCompany !== firstCompany ? secondCompany : null}
             />
           )}
           <PlanStep
@@ -577,6 +624,7 @@ function PlanStep({
   name,
   walk = 0,
   detail = null,
+  hint = null,
   first = false,
   last = false,
 }: {
@@ -586,34 +634,46 @@ function PlanStep({
   walk?: number;
   /** When the connecting vehicle passes, shown instead of the walk time. */
   detail?: string | null;
+  hint?: string | null;
   first?: boolean;
   last?: boolean;
 }) {
+  const aside =
+    detail ?? (walk >= 25 ? `${Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie` : null);
+
   return (
-    <span className="flex min-w-0 gap-2.5">
-      <span className="relative flex w-2 shrink-0 justify-center">
+    <span className="flex min-w-0 gap-2 md:gap-2.5">
+      <span className="relative flex w-2 shrink-0 justify-center md:w-2.5">
         <span
           className={cn(
             "absolute left-1/2 w-px -translate-x-1/2 bg-border",
-            first ? "top-2.5 bottom-0" : last ? "top-0 h-2.5" : "inset-y-0"
+            first ? "top-1.5 bottom-0 md:top-2" : last ? "top-0 h-1.5 md:h-2" : "inset-y-0"
           )}
         />
         <span
-          className="relative mt-[5px] size-2 rounded-full ring-2 ring-background"
+          className="relative mt-1 size-2 rounded-full ring-2 ring-background md:size-2.5"
           style={{ backgroundColor: color }}
         />
       </span>
-      <span className={cn("flex min-w-0 flex-1 items-baseline gap-2 text-[12px] leading-snug", !last && "pb-1.5")}>
-        <span className="w-12 shrink-0 text-[10px] text-muted-foreground">{label}</span>
-        <span className="min-w-0 flex-1 truncate text-foreground/90">{name}</span>
-        {detail ? (
-          <span className="shrink-0 text-[10px] text-foreground/80">{detail}</span>
-        ) : (
-          walk >= 25 && (
-            <span className="shrink-0 text-[10px] text-muted-foreground/70">
-              {Math.max(1, Math.round(walkSeconds(walk) / 60))} min a pie
-            </span>
-          )
+      <span className={cn("min-w-0 flex-1", !last && "pb-1.5 md:pb-2.5")}>
+        <span className="flex items-baseline gap-2 md:justify-between">
+          <span className="w-12 shrink-0 text-[10px] font-medium tracking-wide text-muted-foreground uppercase md:w-auto">
+            {label}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-[13px] leading-snug text-foreground md:hidden">
+            {name}
+          </span>
+          {aside && (
+            <span className="shrink-0 text-[11px] tabular-nums text-foreground/80">{aside}</span>
+          )}
+        </span>
+        <span className="mt-0.5 hidden text-[13px] leading-snug text-foreground line-clamp-2 md:block">
+          {name}
+        </span>
+        {hint && (
+          <span className="mt-0.5 hidden truncate text-[11px] text-muted-foreground md:block">
+            {hint}
+          </span>
         )}
       </span>
     </span>

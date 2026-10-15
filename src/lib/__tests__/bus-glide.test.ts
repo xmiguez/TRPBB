@@ -88,6 +88,24 @@ describe("vehicle heading against a rotated map", () => {
     expect(vehicleScreenHeading(0, 90)).toBe(-90);
   });
 
+  it("turns a train that has no path glide toward its new bearing", () => {
+    const plate = `TRN-${Date.now()}`;
+    const rotor = { style: { transform: "" } };
+    const fake = {
+      setLngLat() {},
+      getElement() {
+        return { querySelector: () => rotor };
+      },
+    } as unknown as Marker;
+    const sitting = { ...bus(plate, 0), glide: undefined, bearing: 0 };
+    const glider = createBusGlider({ current: fake } as RefObject<Marker | null>, sitting);
+    glider.target = { ...sitting, bearing: 90 };
+    advanceBusGlider(glider, 1, true);
+    expect(glider.turn.value).toBeGreaterThan(70);
+    expect(glider.turn.value).toBeLessThan(100);
+    setVehicleViewBearing(0);
+  });
+
   it("paints the route heading relative to the current map bearing", () => {
     const plate = `ROT-${Date.now()}`;
     const rotor = { style: { transform: "" } };

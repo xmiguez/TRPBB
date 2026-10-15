@@ -129,6 +129,14 @@ function stepGlider(glider: Glider, dt: number, write: boolean) {
     }
   } else if (dt > 0) {
     glider.along = null;
+    const turn = glider.turn;
+    if (Number.isFinite(goal.bearing)) {
+      const diff = ((((goal.bearing - turn.value) % 360) + 540) % 360) - 180;
+      if (Math.abs(diff) > 0.5) {
+        turn.value += diff * (1 - Math.exp(-dt * HEADING_EASE));
+        glider.needsPaint = true;
+      }
+    }
     const from = glider.shown;
     const mx = METERS_PER_DEG_LNG * Math.cos((from.lat * Math.PI) / 180);
     const dx = (goal.lng - from.lng) * mx;

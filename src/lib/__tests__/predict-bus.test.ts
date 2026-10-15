@@ -29,6 +29,23 @@ function bus(lng: number, ageSeconds: number, now: number): LiveBus {
   };
 }
 
+describe("timetable trains", () => {
+  it("points a train along the rail instead of keeping a stale heading", () => {
+    const now = Date.now();
+    const onRail = bus(-73.09, 0, now);
+    const placed = predictBus(
+      { ...onRail, bearing: 0, estimated: true },
+      path,
+      undefined,
+      now
+    );
+    expect(placed.bearing).toBeGreaterThan(80);
+    expect(placed.bearing).toBeLessThan(100);
+    expect(placed.glide?.speed).toBe(0);
+    expect(placed.glide?.path).toBe(path);
+  });
+});
+
 describe("path geometry", () => {
   it("measures the path length", () => {
     expect(path.length).toBeCloseTo(metersBetween(points[0], points[30]), 0);

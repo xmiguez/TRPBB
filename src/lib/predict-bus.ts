@@ -307,6 +307,21 @@ export function predictBus(
   now: number,
   profile?: SpeedProfile
 ): PredictedBus {
+  // A timetable train has no GPS lead. Keep it on the rail so its nose follows the track
+  // instead of the heading it had when the marker was created.
+  if (bus.estimated) {
+    if (!path) return bus;
+    const located = locateOnPath(path, bus);
+    if (located.dist > OFF_PATH_M) return bus;
+    return {
+      ...bus,
+      lat: located.point.lat,
+      lng: located.point.lng,
+      bearing: located.heading,
+      glide: glideOf(path, located.along, located.along, 0),
+    };
+  }
+
   const stopped = motion?.speed === 0;
   const speed = stopped ? 0 : Math.max(motion?.speed ?? DEFAULT_SPEED, 6);
   let located = path ? locateOnPath(path, bus, Math.max(0, (motion?.along ?? 0) - 150)) : null;
